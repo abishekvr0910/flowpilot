@@ -10,7 +10,7 @@
 
 ## 1. Scope & Protocol
 
-In accordance with [Spec 0002](../specs/0002-persistent-audio-input-identity.md) and [Gemini Scope Execution Handoff](../scope/GEMINI_SCOPE_EXECUTION_HANDOFF_2026-10-26.md) (Step 1), the packaged RC8 build was evaluated across 4 live hardware verification phases using the tracked verification script [`scripts/verify_audio_device_gate.py`](../../scripts/verify_audio_device_gate.py):
+In accordance with [Spec 0002](../specs/0002-persistent-audio-input-identity.md), the packaged RC8 build was evaluated across 4 live hardware verification phases using the tracked verification script [`scripts/verify_audio_device_gate.py`](../../scripts/verify_audio_device_gate.py):
 1. **Live Default Endpoint Capture**: Verified real audio stream initialization, frame callback pacing, sample collection, and health error checks.
 2. **Missing / Unplugged USB Microphone Handling**: Verified that a disconnected or unavailable USB endpoint resolves to `DeviceResolutionStatus.MISSING` with sentinel index `-9999`, and that stream initialization raises `RuntimeError` immediately instead of silently capturing from an unintended default microphone.
 3. **Dynamic Device Index Renumbering**: Verified that saved hardware endpoints resolve dynamically by name and host API even when PortAudio device indices shift.

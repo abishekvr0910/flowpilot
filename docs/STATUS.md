@@ -1,7 +1,7 @@
-# FlowPilot current status and agent handoff
+# FlowPilot project status
 
 Reviewed 2026-11-14. This is the current status entry point. Dated specifications,
-pilot receipts, audits, and the October Gemini handoff retain historical context;
+pilot receipts and audits retain historical context;
 their completion labels do not establish the state of newer source or binaries.
 
 ## Source, downloads, and verification
