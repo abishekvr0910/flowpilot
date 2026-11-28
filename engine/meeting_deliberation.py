@@ -16,6 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple, NamedTuple
 
+from engine.config import get_config_dir
+
 
 class CatchUpRecap:
     def __init__(
@@ -223,7 +225,7 @@ RISK_MEDIUM_PATTERNS = [
 
 class MeetingDeliberationEngine:
     def __init__(self, storage_dir: Optional[Path] = None):
-        self.storage_dir = storage_dir or (Path.home() / ".flowpilot" / "meetings")
+        self.storage_dir = Path(storage_dir) if storage_dir is not None else (get_config_dir() / "meetings")
         self.retention_policy = RetentionPolicy(meetings_dir=self.storage_dir)
 
     def enforce_retention_policy(self) -> int:

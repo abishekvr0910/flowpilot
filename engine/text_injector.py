@@ -8,6 +8,8 @@ import logging
 from typing import Optional, Tuple, Dict, Any, List
 import pyperclip
 import psutil
+from engine import clipboard_snapshot
+from engine.clipboard_snapshot import ClipboardSnapshot
 from engine.windows_integrity import target_has_higher_integrity
 
 logger = logging.getLogger("FlowPilot.TextInjector")
@@ -56,7 +58,9 @@ class TextInjector:
     - Truthful result statuses: CONFIRMED_INSERTED vs SENT_UNVERIFIED vs FAILED_RECOVERY_AVAILABLE.
     - Focus-verified dispatch: aborts if active foreground switched away from target window.
     - Robust against Windows clipboard lock contention (retry loop with backoff).
-    - Preserves existing clipboard contents safely without racing.
+    - Restores every clipboard format it can put back exactly, and only while the
+      clipboard still holds its own write; content it cannot restore is left
+      untouched and the text is delivered without the clipboard.
     - Verifies target window focus and uses AttachThreadInput / SwitchToThisWindow.
     - Handles terminal consoles and Unicode scripts cleanly.
     - Provides in-memory recovery buffer for instant manual re-copying.
@@ -67,8 +71,17 @@ class TextInjector:
     last_target_title: str = ""
     _restore_lock = threading.Lock()
     _restore_timer: Optional[threading.Timer] = None
-    _original_clipboard: Optional[str] = None
+    # Clipboard formats captured before the paste staged the dictation.
+    _original_clipboard: Optional[ClipboardSnapshot] = None
+    # Sequence number of the dictation staged for the current paste.
     _last_copy_seq: Optional[int] = None
+    # Sequence number of the most recent native clipboard write (any caller).
+    _last_write_seq: Optional[int] = None
+
+    CLIPBOARD_KEPT_MESSAGE = (
+        "Your clipboard holds content FlowPilot can't put back exactly, so it was left untouched "
+        "and this multi-line dictation was not pasted. Use Copy Last Dictation to paste it."
+    )
 
     @classmethod
     def _is_flowpilot_window(cls, hwnd: Optional[int]) -> bool:
@@ -188,74 +201,101 @@ class TextInjector:
                 return None
 
     @classmethod
-    def _exclude_clipboard_from_history_and_cloud(cls) -> bool:
-        """Request Windows history/cloud exclusion; third-party readers may ignore it."""
-        if not HAS_WIN32 or sys.platform != "win32":
-            return False
-        try:
-            # pywin32 owns native HANDLE conversion on both 32-bit and 64-bit hosts.
-            import win32clipboard
-            for attempt in range(3):
-                try:
-                    win32clipboard.OpenClipboard()
-                    break
-                except Exception:
-                    if attempt == 2:
-                        return False
-                    time.sleep(0.01)
-            try:
-                for name, value in (
-                    ("ExcludeClipboardContentFromMonitorProcessing", 1),
-                    ("CanIncludeInClipboardHistory", 0),
-                    ("CanUploadToCloudClipboard", 0),
-                ):
-                    fmt = win32clipboard.RegisterClipboardFormat(name)
-                    if not fmt:
-                        return False
-                    win32clipboard.SetClipboardData(fmt, value.to_bytes(4, "little"))
-                return True
-            finally:
-                win32clipboard.CloseClipboard()
-        except Exception:
-            logger.debug("Windows clipboard exclusion markers could not be applied.", exc_info=True)
-            return False
+    def _uses_native_clipboard(cls) -> bool:
+        return HAS_WIN32 and sys.platform == "win32"
 
     @classmethod
     def _safe_clipboard_copy(cls, text: str, max_retries: int = 8, retry_delay: float = 0.08) -> bool:
-        """Copies text to clipboard with retry backoff, lock recovery, and Windows history/cloud exclusion."""
+        """Copies text to the clipboard with retry backoff.
+
+        On Windows the text and the history/cloud exclusion markers are written in one
+        clipboard ownership operation, and the write's sequence number is recorded in
+        ``_last_write_seq`` so a later restore can tell this write from a user copy.
+        """
+        last_error: Optional[BaseException] = None
         for attempt in range(max_retries):
             try:
-                pyperclip.copy(text)
-                if sys.platform == "win32":
-                    try:
-                        cls._exclude_clipboard_from_history_and_cloud()
-                    except Exception:
-                        pass
-                    try:
-                        import ctypes
-                        ctypes.windll.kernel32.SetLastError(0)
-                    except Exception:
-                        pass
-                return True
-            except Exception as e:
-                if sys.platform == "win32":
-                    try:
-                        import ctypes
-                        ctypes.windll.user32.CloseClipboard()
-                        ctypes.windll.kernel32.SetLastError(0)
-                    except Exception:
-                        pass
-                if attempt == max_retries - 1:
-                    print(f"[Injector Warning] Clipboard copy failed after {max_retries} attempts: {e}")
-                    if sys.platform == "win32":
-                        try:
-                            import ctypes
-                            ctypes.windll.kernel32.SetLastError(0)
-                        except Exception:
-                            pass
-                    return False
+                if cls._uses_native_clipboard():
+                    seq = clipboard_snapshot.write_text(text)
+                    if seq is not None:
+                        cls._last_write_seq = seq
+                        return True
+                else:
+                    pyperclip.copy(text)
+                    return True
+            except Exception as exc:
+                last_error = exc
+            if attempt < max_retries - 1:
                 time.sleep(retry_delay * (attempt + 1))
+        print(f"[Injector Warning] Clipboard copy failed after {max_retries} attempts"
+              f"{f': {last_error}' if last_error else ''}")
         return False
+
+    @classmethod
+    def _capture_clipboard(cls) -> Optional[ClipboardSnapshot]:
+        """Capture the clipboard before staging a paste.
+
+        Windows captures every restorable format. Other platforms keep text only, and
+        return None when the clipboard cannot be read (paste proceeds without a restore).
+        """
+        if cls._uses_native_clipboard():
+            return clipboard_snapshot.capture()
+        text = cls._safe_clipboard_paste()
+        return None if text is None else ClipboardSnapshot.from_text(text)
+
+    @classmethod
+    def _clipboard_still_ours(cls) -> bool:
+        """True while the clipboard still holds the dictation staged for the last paste."""
+        if cls._last_copy_seq is None:
+            return False
+        if cls._uses_native_clipboard():
+            return clipboard_snapshot.current_sequence() == cls._last_copy_seq
+        return cls._safe_clipboard_paste() == cls.last_injected_text
+
+    @classmethod
+    def _restore_clipboard(cls, snapshot: ClipboardSnapshot, expected_text: str,
+                           expected_seq: Optional[int]) -> str:
+        """Put the captured clipboard back unless the user copied something newer."""
+        if cls._uses_native_clipboard():
+            outcome = clipboard_snapshot.restore_if_unchanged(snapshot, expected_seq, expected_text)
+            logger.info("Clipboard restore after paste: %s", outcome)
+            return outcome
+        current = cls._safe_clipboard_paste()
+        if current is None or (current != expected_text and current.strip() != expected_text.strip()):
+            return clipboard_snapshot.SKIPPED_NEWER_COPY
+        cur_seq = cls._get_clipboard_sequence_number()
+        if expected_seq is not None and cur_seq is not None and cur_seq != expected_seq:
+            return clipboard_snapshot.SKIPPED_NEWER_COPY
+        cls._safe_clipboard_copy(snapshot.text() or "")
+        return clipboard_snapshot.RESTORED
+
+    @classmethod
+    def _deliver_without_clipboard(cls, text: str, target_hwnd: Optional[int], verify_confirmation: bool,
+                                   expected_token: Optional[str], before_buffer: Optional[str]) -> InjectionResult:
+        """Deliver text while leaving clipboard content FlowPilot cannot restore untouched.
+
+        Single-line text is typed as Unicode keystrokes. Multi-line text is held for
+        Copy Last instead, because Enter would send a chat message or submit a form.
+        """
+        cls.last_injected_text = text
+        if "\n" in text or "\r" in text:
+            return InjectionResult(
+                status=InjectionStatus.FAILED_RECOVERY_AVAILABLE, target_hwnd=target_hwnd,
+                error_message=cls.CLIPBOARD_KEPT_MESSAGE, recovery_available=True,
+            )
+        if not cls.inject_unicode_sendinput(text, target_hwnd):
+            return InjectionResult(
+                status=InjectionStatus.SENT_UNVERIFIED, target_hwnd=target_hwnd,
+                error_message="Typing could not be confirmed. Check the target before retrying.",
+                recovery_available=True,
+            )
+        if verify_confirmation and target_hwnd:
+            check_val = expected_token if expected_token is not None else text.strip()
+            if cls._verify_new_text_injected(check_val, target_hwnd, before_buffer, timeout=0.6):
+                return InjectionResult(status=InjectionStatus.CONFIRMED_INSERTED,
+                                       chars_sent=len(text), target_hwnd=target_hwnd)
+        return InjectionResult(status=InjectionStatus.SENT_UNVERIFIED, chars_sent=len(text),
+                               target_hwnd=target_hwnd)
 
     @classmethod
     def _fallback_to_clipboard(cls, text: str) -> None:
@@ -341,8 +381,8 @@ class TextInjector:
             attached = []
             for a, b in pairs:
                 try:
-                    if win32process.AttachThreadInput(a, b, True):
-                        attached.append((a, b))
+                    win32process.AttachThreadInput(a, b, True)
+                    attached.append((a, b))
                 except Exception:
                     pass
 
@@ -655,15 +695,21 @@ class TextInjector:
                 recovery_available=True,
             )
 
-        # 2. Coordinate clipboard backup without race conditions
+        # 2. Capture the clipboard before staging the dictation. A restore still pending
+        # from the previous paste holds the user's content, so keep that snapshot while
+        # the clipboard still holds the previous dictation.
+        snapshot: Optional[ClipboardSnapshot] = None
         with cls._restore_lock:
+            restore_pending = cls._restore_timer is not None
             if cls._restore_timer is not None:
                 cls._restore_timer.cancel()
                 cls._restore_timer = None
             if preserve_clipboard:
-                current_clip = cls._safe_clipboard_paste()
-                if current_clip != cls.last_injected_text or cls._original_clipboard is None:
-                    cls._original_clipboard = current_clip
+                if restore_pending and cls._original_clipboard is not None and cls._clipboard_still_ours():
+                    snapshot = cls._original_clipboard
+                else:
+                    snapshot = cls._capture_clipboard()
+            cls._original_clipboard = snapshot if snapshot is not None and snapshot.faithful else None
 
         cls.last_injected_text = text
         try:
@@ -691,9 +737,16 @@ class TextInjector:
         post_paste_delay = 0.15 if is_remote else (0.10 if is_slow else 0.06)
         clipboard_hold_sec = 5.0 if is_remote else (3.5 if is_slow else 1.8)
 
+        if snapshot is not None and not snapshot.faithful:
+            logger.info("Clipboard left untouched (%s); delivering without the clipboard.", snapshot.reason)
+            return cls._deliver_without_clipboard(text, target_hwnd, verify_confirmation,
+                                                  expected_token, before_buffer)
+
         keys_dispatch_started = False
         try:
             # 3. Copy text to clipboard with lock retry
+            cls._last_copy_seq = None
+            cls._last_write_seq = None
             if not cls._safe_clipboard_copy(text):
                 # Attempt direct Win32 EM_REPLACESEL on child edit control (e.g. RichEditD2DPT / Edit)
                 edit_ctrl = cls._find_edit_control(target_hwnd) if target_hwnd else None
@@ -725,9 +778,10 @@ class TextInjector:
                 if typed_ok:
                     return InjectionResult(status=InjectionStatus.SENT_UNVERIFIED, chars_sent=len(text), target_hwnd=target_hwnd)
                 return InjectionResult(status=InjectionStatus.ERROR, error_message="Direct injection and clipboard copy failed.")
+            # The native write reports its own sequence number; other platforms read it now.
+            cls._last_copy_seq = (cls._last_write_seq if cls._last_write_seq is not None
+                                  else cls._get_clipboard_sequence_number())
             time.sleep(0.015)
-            post_copy_seq = cls._get_clipboard_sequence_number()
-            cls._last_copy_seq = post_copy_seq
 
             # 4. Detect console/terminal requiring Shift+Insert instead of Ctrl+V
             is_terminal = False
@@ -747,16 +801,13 @@ class TextInjector:
                 ok, cur_fg_now, err_msg = cls._resolve_verified_foreground(target_hwnd)
                 if not ok:
                     cls.last_injected_text = text
-                    # Preserve original clipboard immediately so the newly focused application is not clobbered
-                    if preserve_clipboard and cls._original_clipboard is not None:
-                        cur_seq = cls._get_clipboard_sequence_number()
-                        cur_clip = cls._safe_clipboard_paste()
-                        if (cls._last_copy_seq is not None and cur_seq is not None and cur_seq != cls._last_copy_seq) or (cur_clip is not None and cur_clip != text and cur_clip.strip() != text.strip()):
-                            print(f"[Injector Security] Clipboard changed during focus loss ({cls._last_copy_seq} -> {cur_seq}). Skipping restore to protect user's newer copy.")
-                        else:
-                            cls._safe_clipboard_copy(cls._original_clipboard)
+                    # Put the user's clipboard back now so the newly focused app is not
+                    # handed the dictation; a newer user copy is never overwritten.
+                    if preserve_clipboard:
                         with cls._restore_lock:
-                            cls._original_clipboard = None
+                            saved, cls._original_clipboard = cls._original_clipboard, None
+                            if saved is not None:
+                                cls._restore_clipboard(saved, text, cls._last_copy_seq)
                     print(f"[Injector Security] {err_msg} Paste aborted; saved to recovery buffer.")
                     return InjectionResult(
                         status=InjectionStatus.FAILED_RECOVERY_AVAILABLE,
@@ -866,36 +917,38 @@ class TextInjector:
             return InjectionResult(status=InjectionStatus.ERROR, error_message=str(e))
 
         finally:
-            # 7. Safe clipboard restore: only restore if clipboard still holds our injected text
-            if preserve_clipboard and cls._original_clipboard is not None and cls._original_clipboard != text:
-                saved_to_restore = cls._original_clipboard
-                def restore_worker():
-                    try:
-                        # 1. Content matching check: only restore if clipboard still holds our injected text
-                        current = cls._safe_clipboard_paste()
-                        if not current or (current != text and current.strip() != text.strip()):
-                            return
+            # 7. Put the user's clipboard back once the target has read the paste. The
+            # restore re-checks, with the clipboard open, that it still holds this
+            # dictation, so a newer user copy is never overwritten.
+            if preserve_clipboard and cls._original_clipboard is not None:
+                if cls._last_copy_seq is None:
+                    with cls._restore_lock:
+                        cls._original_clipboard = None  # the dictation was never staged
+                else:
+                    cls._schedule_clipboard_restore(text, cls._last_copy_seq, clipboard_hold_sec)
 
-                        # 2. Check atomic Win32 clipboard sequence counter:
-                        # If sequence moved since FlowPilot's last write, user made a newer copy event
-                        cur_seq = cls._get_clipboard_sequence_number()
-                        if cls._last_copy_seq is not None and cur_seq is not None and cur_seq != cls._last_copy_seq:
-                            print(f"[Injector Security] Clipboard sequence changed ({cls._last_copy_seq} -> {cur_seq}). Skipping restore to protect user's newer copy.")
-                            return
+    @classmethod
+    def _schedule_clipboard_restore(cls, text: str, expected_seq: int, delay_sec: float) -> None:
+        timer: Optional[threading.Timer] = None
 
-                        cls._safe_clipboard_copy(saved_to_restore)
-                        cls._last_copy_seq = cls._get_clipboard_sequence_number()
-                    except Exception as e:
-                        print(f"[Injector Notice] Clipboard restore skipped: {e}")
-                    finally:
-                        with cls._restore_lock:
-                            cls._original_clipboard = None
-                            cls._restore_timer = None
+        def restore_worker():
+            with cls._restore_lock:
+                if cls._restore_timer is not timer:
+                    return  # superseded by a newer paste, which now owns the snapshot
+                cls._restore_timer = None
+                saved, cls._original_clipboard = cls._original_clipboard, None
+                if saved is None:
+                    return
+                try:
+                    cls._restore_clipboard(saved, text, expected_seq)
+                except Exception as exc:
+                    print(f"[Injector Notice] Clipboard restore skipped: {exc}")
 
-                with cls._restore_lock:
-                    cls._restore_timer = threading.Timer(clipboard_hold_sec, restore_worker)
-                    cls._restore_timer.daemon = True
-                    cls._restore_timer.start()
+        with cls._restore_lock:
+            timer = threading.Timer(delay_sec, restore_worker)
+            timer.daemon = True
+            cls._restore_timer = timer
+            timer.start()
 
     @classmethod
     def inject_last(cls, target_hwnd: Optional[int] = None) -> InjectionResult:

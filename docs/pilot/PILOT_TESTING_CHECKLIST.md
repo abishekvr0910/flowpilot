@@ -12,7 +12,9 @@ Use non-sensitive test content. Record observed behavior and timings; expected o
 | Focus integrity | Companion HUD interaction does not steal editor focus (`WS_EX_NOACTIVATE`) | |
 | Appearance selection | Passive HUD keeps editor focus; intentionally opened Studio accepts input and returns safely to the workflow | |
 | Push-to-talk | `F9` (or configured key) starts and ends capture cleanly in hold or toggle mode | |
-| Clipboard preservation | Existing clipboard text or a newer user copy remains intact; record rich format limits separately | |
+| **First words after idle (default)** | With Keep microphone ready off, wait 65–70 s, press the shortcut, and start speaking when the HUD changes from "Opening…" to "Recording" (or the start chime plays, if chimes are on). The opening words arrive. Separately record whether speech started at the instant of the press keeps its first syllable | |
+| **First words with Keep microphone ready** | Turn on Keep microphone ready (Settings, beside the shortcut), wait 65–70 s, and start speaking as you press the shortcut. The opening words arrive every time; Windows shows the microphone in use while FlowPilot runs | |
+| Clipboard preservation | Copy formatted text from a browser (or an image), dictate into Notepad, then paste into a rich-text editor (Word, or a browser box opened with `data:text/html,<div contenteditable>`; WordPad is gone from current Windows 11) or Paint: the formatting or image is intact. Copy something new during the paste and it is kept. With a copied Word or Excel object, a one-line dictation is typed and the object still pastes | |
 | Cancel and recovery | Cancel using the supported control inserts nothing; Copy Last Dictation works when a recovery buffer exists | |
 | Audio ducking | Background audio attenuates during speech and restores cleanly after finalization | |
 | **Delivery outcomes: Verified paste** | Target buffer read back matches inserted transcript | |
@@ -20,7 +22,7 @@ Use non-sensitive test content. Record observed behavior and timings; expected o
 | **Delivery outcomes: Safe refusal** | Focus switched away during speech; no typing dispatched to wrong window; text preserved in memory | |
 | **Delivery outcomes: Duplicate insertion** | No double-typing or duplicate characters observed | |
 | **Privacy: History disabled (default)** | With `save_history_text: false`, `~/.flowpilot/history/` writes zero WAV or transcript files | |
-| **Privacy: History enabled (opt-in)** | When enabled in Settings, Vault writes local WAV/JSON; individual/all delete works cleanly | |
+| **Privacy: History enabled (opt-in)** | Settings has no History switch. Quit FlowPilot, set `"save_history_text": true` in `%USERPROFILE%\.flowpilot\config.json`, and relaunch; the Home page then reports history as enabled. Vault writes local WAV/JSON; individual/all delete works cleanly | |
 | **Privacy: Existing stored data** | Upgrading from older profile preserves previous history without automatic deletion | |
 | **External transform repair** | Replace and Revert remain unavailable; preview and explicit Copy Output work without automatic external typing | |
 | **Upgrade settings** | Existing privacy choices, dictionary, snippets, and companion settings survive a tested upgrade | |

@@ -4,7 +4,7 @@ import logging
 import threading
 from pathlib import Path
 from typing import Dict, Any, Callable, Optional, List
-from engine.config import OBSOLETE_CLOUD_KEYS, load_config, local_only_config, save_config
+from engine.config import OBSOLETE_CLOUD_KEYS, get_config_dir, load_config, local_only_config, save_config
 from engine.audio_recorder import AudioRecorder
 from engine.window_inspector import WindowInspector
 from engine.stt_engine import STTEngine
@@ -20,6 +20,9 @@ from engine.pilot_telemetry import append_local_event
 from engine.media_presence import SampledCaptureMonitor, NullCaptureMonitor
 
 logger = logging.getLogger("FlowPilot.Orchestrator")
+
+# Settings restored together when a shortcut change fails to register.
+_SHORTCUT_CONFIG_KEYS = ("hotkey", "hotkey_mode", "hotkey_exclusive", "hold_to_mute_enabled", "mute_hotkey")
 _ORCH_INIT_LOCK = threading.Lock()
 
 
@@ -52,10 +55,28 @@ class AppState:
     ERROR = "ERROR"
     CANCELLED = "CANCELLED"
 
+def _same_hotkey(a: Optional[str], b: Optional[str]) -> bool:
+    """Compare shortcuts by keys, so '<ctrl>+<shift>+<space>' equals 'Ctrl+Shift+Space'."""
+    if a == b:
+        return True
+    if not a or not b:
+        return False
+    try:
+        clean = lambda s: str(s).replace("<", "").replace(">", "").strip()  # noqa: E731
+        return parse_hotkey_string(clean(a)) == parse_hotkey_string(clean(b))
+    except ValueError:
+        return False
+
+
 class FlowOrchestrator:
+    # How long a freshly opened microphone may take to deliver its first audio frames.
+    CAPTURE_READY_TIMEOUT_SEC = 2.0
+
     def __init__(self, on_state_change: Optional[Callable[[Dict[str, Any]], None]] = None):
         self.config = load_config()
         self.on_state_change = on_state_change
+        # Non-state warnings (for example, partially blocked shortcuts); never changes app state.
+        self.on_notice: Optional[Callable[[Dict[str, Any]], None]] = None
 
         self.personalization = get_shared_personalization()
         migrate_legacy_audio_config(self.config)
@@ -172,6 +193,106 @@ class FlowOrchestrator:
                 t.daemon = True
                 self._idle_mic_timer = t
                 t.start()
+            else:
+                # Keep microphone ready: reopen the standby stream if it was released or lost.
+                threading.Thread(target=self._ensure_standby_stream, daemon=True,
+                                 name="FlowPilot-MicKeepReady").start()
+
+    def _ensure_standby_stream(self) -> bool:
+        """Open and verify the standby pre-roll stream when Keep microphone ready is on.
+
+        Serialized with recording start, device changes, idle release and shutdown via the
+        mic release lock. The wait for audio happens after the lock is released so a
+        shortcut press is never blocked behind it.
+        """
+        recorder = getattr(self, "recorder", None)
+        with self._get_mic_release_lock():
+            with self._state_lock:
+                if (getattr(self, "_stopped", False)
+                        or float(getattr(self, "_idle_mic_backoff_sec", 60.0)) > 0
+                        or self.state != AppState.IDLE
+                        or getattr(self, "is_processing", False)
+                        or getattr(recorder, "is_recording", False)):
+                    return False
+            healthy = getattr(recorder, "has_healthy_hot_stream", None)
+            if callable(healthy) and healthy():
+                return True
+            warm = getattr(recorder, "warmup_stream", None)
+            if not callable(warm):
+                return False
+            try:
+                warm()
+            except Exception as exc:
+                logger.warning("Keep microphone ready: could not open the microphone (%s).", exc)
+                return False
+        waiter = getattr(recorder, "wait_for_audio", None)
+        if not callable(waiter):
+            return True
+        ready = bool(waiter(self.CAPTURE_READY_TIMEOUT_SEC,
+                            should_abort=lambda: getattr(self, "_stopped", False)))
+        if ready:
+            logger.info("Keep microphone ready: standby microphone is delivering audio.")
+        else:
+            logger.warning("Keep microphone ready: the microphone opened but has not delivered audio yet.")
+        return ready
+
+    def _wait_for_capture_audio(self, session: DictationSession) -> bool:
+        """True once the recorder's current stream delivers frames; False on timeout or abort."""
+        waiter = getattr(self.recorder, "wait_for_audio", None)
+        if not callable(waiter):
+            return True
+
+        def aborted() -> bool:
+            return (getattr(self, "_stopped", False) or session.is_cancelled
+                    or session != self._current_session)
+        return bool(waiter(self.CAPTURE_READY_TIMEOUT_SEC, should_abort=aborted))
+
+    def _apply_device_change_async(self) -> threading.Thread:
+        """Switch the recorder to the latest resolved microphone on a background thread."""
+        def apply():
+            with self._get_mic_release_lock():
+                with self._state_lock:
+                    if getattr(self, "_stopped", False):
+                        return
+                    device = self._last_device_resolution.device_index
+                try:
+                    self.recorder.set_device(device, defer_if_recording=True)
+                except Exception as exc:
+                    logger.warning("Could not switch to the selected microphone: %s", exc)
+
+        thread = threading.Thread(target=apply, daemon=True, name="FlowPilot-MicSwitch")
+        self._device_switch_thread = thread
+        thread.start()
+        return thread
+
+    def _capture_start_error(self) -> Optional[str]:
+        """The recorder's capture error, if the opening frames reported one."""
+        reader = getattr(self.recorder, "opening_error", None)
+        if not callable(reader):
+            return None
+        try:
+            return reader()
+        except Exception:
+            return None
+
+    def _discard_silent_capture(self) -> None:
+        """Stop a recording whose stream never delivered audio and release the device."""
+        try:
+            self.recorder.stop_recording(keep_stream_alive=False)
+        except Exception as exc:
+            logger.debug("Discarding silent capture: %s", exc)
+        try:
+            self.recorder.close()
+        except Exception as exc:
+            logger.debug("Closing silent microphone: %s", exc)
+
+    def warm_microphone_at_startup(self) -> None:
+        """Open the standby stream at launch, serialized with device selection and shutdown."""
+        with self._get_mic_release_lock():
+            with self._state_lock:
+                if getattr(self, "_stopped", False):
+                    return
+            self.recorder.warmup_stream()
 
     def _on_idle_mic_timeout(self, expected_gen: Optional[int] = None):
         with self._get_mic_release_lock():
@@ -434,23 +555,26 @@ class FlowOrchestrator:
             get_update_checker().abort()
         except Exception:
             pass
-        with self._get_mic_release_lock():
-            with self._state_lock:
-                if getattr(self, "_stopped", False):
-                    print("[Orchestrator] start_dictation ignored: orchestrator stopped")
-                    return
-                if self.state in (AppState.RECORDING, AppState.STARTING_RECORDING, AppState.STOPPING_RECORDING, AppState.TRANSCRIBING, AppState.VALIDATING, AppState.INSERTING_TEXT):
-                    print(f"[Orchestrator] start_dictation ignored: currently in state {self.state}")
-                    return
-                self._cancel_idle_unloader()
-                self._cancel_idle_mic_backoff()
-                self.state = AppState.STARTING_RECORDING
-                self._stop_pending = False
-                self.is_processing = False
-                self._last_speech_time = 0.0
-                self._last_speech_perf = 0.0
-                self._speech_detected = False
-                self._speech_start_time = 0.0
+        # The shortcut path takes only the state lock. A driver open or close in progress
+        # (standby, device switch, idle release) holds the microphone lock for up to the
+        # driver deadline; waiting for it here would hold back the Opening cue. The start
+        # worker takes the microphone lock before it touches the device.
+        with self._state_lock:
+            if getattr(self, "_stopped", False):
+                print("[Orchestrator] start_dictation ignored: orchestrator stopped")
+                return
+            if self.state in (AppState.RECORDING, AppState.STARTING_RECORDING, AppState.STOPPING_RECORDING, AppState.TRANSCRIBING, AppState.VALIDATING, AppState.INSERTING_TEXT):
+                print(f"[Orchestrator] start_dictation ignored: currently in state {self.state}")
+                return
+            self._cancel_idle_unloader()
+            self._cancel_idle_mic_backoff()
+            self.state = AppState.STARTING_RECORDING
+            self._stop_pending = False
+            self.is_processing = False
+            self._last_speech_time = 0.0
+            self._last_speech_perf = 0.0
+            self._speech_detected = False
+            self._speech_start_time = 0.0
 
         # Smart Pause During Calls: check if a communication app is holding the microphone
         config = getattr(self, "config", {"smart_pause_during_calls": True})
@@ -540,6 +664,24 @@ class FlowOrchestrator:
                             print(f"[Orchestrator] Recording startup aborted before start_recording (state={self.state})")
                             return
                     self.recorder.start_recording()
+                    # Stay in STARTING_RECORDING until the stream delivers audio, so the
+                    # Recording cue (HUD and chime) means speech will now be captured.
+                    if not self._wait_for_capture_audio(active_session):
+                        with self._state_lock:
+                            aborted_while_opening = (
+                                getattr(self, "_stopped", False)
+                                or active_session.is_cancelled
+                                or active_session != self._current_session
+                            )
+                        if not aborted_while_opening:
+                            # A capture error on the first frames fails the start the same way
+                            # it would fail the recording, before Recording is ever announced.
+                            capture_error = self._capture_start_error()
+                            self._discard_silent_capture()
+                            raise RuntimeError(capture_error or (
+                                "The microphone opened but sent no audio. Check that it is connected and "
+                                "not muted, or choose another microphone in Settings."
+                            ))
 
                     with self._state_lock:
                         if (
@@ -818,11 +960,8 @@ class FlowOrchestrator:
                     preceding_text=preceding_text,
                     following_text=following_text
                 )
-                if self.personalization:
-                    expanded_text, trigger = self.personalization.expand_snippets(formatted_text)
-                    if trigger:
-                        print("[Orchestrator] Expanded voice snippet trigger matched.")
-                        formatted_text = expanded_text
+                # User-spoken voice snippets expand inside ContextProcessor BEFORE user hooks & FactGuard
+                # so hook outputs cannot trigger a second unguarded snippet expansion here.
                 # 4b. Optional Tier 2 Local Text Repair (process-isolated SLM sandbox)
                 if self.text_repair is not None and self.config.get("local_text_repair_enabled", False):
                     try:
@@ -1124,6 +1263,7 @@ class FlowOrchestrator:
         if OBSOLETE_CLOUD_KEYS.intersection(new_config) or new_config.get("engine_mode", "local") != "local":
             logger.warning("Unsupported cloud speech setting refused")
             return False
+        old_shortcut_config = {k: self.config[k] for k in _SHORTCUT_CONFIG_KEYS if k in self.config}
         old_hk = self.config.get("hotkey")
         old_mode = self.config.get("hotkey_mode")
         old_exclusive = self.config.get("hotkey_exclusive", False)
@@ -1154,7 +1294,7 @@ class FlowOrchestrator:
                 print(f"[Orchestrator Warning] Invalid hold-to-mute shortcut: {exc}")
                 return False
         new_hk = updated_config.get("hotkey", "Ctrl+Shift+Space")
-        if new_hk != old_hk:
+        if not _same_hotkey(new_hk, old_hk):
             updated_config["hotkey_exclusive"] = True
             try:
                 parse_hotkey_string(new_hk)
@@ -1215,22 +1355,22 @@ class FlowOrchestrator:
             self.feedback.enabled = bool(self.config.get("sound_effects_enabled", True))
         self._idle_unload_timeout_sec = float(self.config.get("idle_model_unload_sec", 600.0))
         self._idle_mic_backoff_sec = float(self.config.get("idle_mic_backoff_sec", 60.0))
-        with self._get_mic_release_lock():
-            state_lock = getattr(self, "_state_lock", None)
-            if state_lock is not None:
-                with state_lock:
-                    if getattr(self, "state", None) == AppState.IDLE:
-                        self._schedule_idle_timers()
+        # Update audio input device dynamically if changed. The switch opens and closes the
+        # driver, so it runs off the caller's (Qt) thread; the start worker resolves the
+        # device again under the microphone lock, so an early press still uses the new one.
+        old_dev = getattr(self.recorder, "device", None)
+        self._device_selection = self.config["audio_input_selection"]
+        self._last_device_resolution = resolution
+        new_dev = resolution.device_index
+        if new_dev != old_dev or getattr(self.recorder, "_device_change_pending", False):
+            print(f"[Orchestrator] Audio input device changed ({old_dev} -> {new_dev}). Updating recorder.")
+            self._apply_device_change_async()
 
-            # Update audio input device dynamically if changed
-            old_dev = getattr(self.recorder, "device", None)
-            self._device_selection = self.config["audio_input_selection"]
-            self._last_device_resolution = resolution
-            new_dev = resolution.device_index
-
-            if new_dev != old_dev or getattr(self.recorder, "_device_change_pending", False):
-                print(f"[Orchestrator] Audio input device changed ({old_dev} -> {new_dev}). Updating recorder.")
-                self.recorder.set_device(new_dev, defer_if_recording=True)
+        state_lock = getattr(self, "_state_lock", None)
+        if state_lock is not None:
+            with state_lock:
+                if getattr(self, "state", None) == AppState.IDLE:
+                    self._schedule_idle_timers()
 
         print("[Orchestrator] Configuration updated.")
 
@@ -1240,16 +1380,87 @@ class FlowOrchestrator:
         new_exclusive = self.config.get("hotkey_exclusive", False)
         new_mute_enabled = bool(self.config.get("hold_to_mute_enabled", False))
         new_mute_hotkey = self.config.get("mute_hotkey", "Ctrl+Space")
-        if ((new_hk and new_hk != old_hk) or (new_mode and new_mode != old_mode)
+        if ((new_hk and not _same_hotkey(new_hk, old_hk)) or (new_mode and new_mode != old_mode)
                 or new_exclusive != old_exclusive
                 or new_mute_enabled != old_mute_enabled
                 or new_mute_hotkey != old_mute_hotkey):
             print(f"[Orchestrator] Re-registering hotkey service with updated shortcut '{new_hk}' (mode={new_mode})...")
+            prev_primary_ok = bool(getattr(self, "_hotkey_primary_ok", False))
+            prev_dictation_ok = bool(getattr(self, "_hotkey_dictation_ok", prev_primary_ok))
+            mute_change_requested = new_mute_enabled and (
+                new_mute_enabled != old_mute_enabled or new_mute_hotkey != old_mute_hotkey)
             self.stop_hotkey_listener()
             from engine.hotkey_service import get_hotkey_service
             self.hotkey_service = get_hotkey_service()
-            self.start_hotkey_listener()
+            result = self.start_hotkey_listener(report=False)
+            if result is None:
+                return False
+            loses_chosen_shortcut = not result["primary_ok"] and prev_primary_ok
+            loses_all_dictation = not result["dictation_ok"] and prev_dictation_ok
+            mute_failed = mute_change_requested and result["mute_ok"] is False
+            if loses_chosen_shortcut or loses_all_dictation or mute_failed:
+                return self._rollback_shortcut_change(result, old_shortcut_config)
+            self._report_hotkey_registration(result)
+            return bool(result["primary_ok"])
         return True
+
+    def _rollback_shortcut_change(self, failed: Dict[str, Any], previous: Dict[str, Any]) -> bool:
+        """Restore the last working shortcut settings after a replacement failed to register.
+
+        The rest of the update stays applied; only the shortcut keys revert. Returns False
+        so callers know the requested shortcut was not applied.
+        """
+        failed_hk, failed_desc = self._describe_failed_shortcut(failed, previous)
+        logger.warning("Shortcut change rolled back: %s", failed_desc)
+        self.stop_hotkey_listener()
+        restored_config = {k: v for k, v in self.config.items() if k not in _SHORTCUT_CONFIG_KEYS}
+        restored_config.update(previous)
+        self.config = restored_config
+        for attr in ("stt", "processor"):
+            component = getattr(self, attr, None)
+            if component is not None:
+                component.config = self.config
+        if not save_config(self.config):
+            logger.warning("Could not persist the shortcut rollback; it applies until FlowPilot restarts.")
+
+        from engine.hotkey_service import get_hotkey_service
+        self.hotkey_service = get_hotkey_service()
+        restored = self.start_hotkey_listener(report=False)
+        if restored is None:
+            return False
+        kept_hk = restored["primary_hk"]
+        if restored["primary_ok"]:
+            message = f"{failed_desc} Your previous settings are kept and {kept_hk} still works."
+            if restored["blocked"]:
+                message += f" Some extra shortcuts are in use by another app: {', '.join(restored['blocked'])}."
+            self._emit_notice({
+                "level": "warning",
+                "title": "FlowPilot shortcuts",
+                "message": message,
+                "blocked": [failed_hk] + list(restored["blocked"]),
+            })
+        elif restored["dictation_ok"]:
+            self._notify(AppState.ERROR, {
+                "message": (f"{failed_desc} Your previous settings are kept: {kept_hk} is still in use by another "
+                            f"app, and {restored['working_aliases'][0]} still starts dictation. "
+                            f"Choose another shortcut in Settings."),
+                "notice": "Dictation shortcut unavailable",
+            })
+        else:
+            self._report_hotkey_registration(restored)
+        return False
+
+    def _describe_failed_shortcut(self, failed: Dict[str, Any], previous: Dict[str, Any]) -> tuple:
+        """Name the requested shortcut that failed and say why, for the rollback message."""
+        if failed["primary_ok"] and failed.get("mute_ok") is False:
+            mute_hk = failed["mute_hk"]
+            return mute_hk, f"Hold-to-mute shortcut {mute_hk} is unavailable or already used by another app."
+        failed_hk = failed["primary_hk"]
+        if failed.get("error"):
+            return failed_hk, f"Applying the shortcut {failed_hk} failed ({failed['error']})."
+        if failed_hk == previous.get("hotkey"):
+            return failed_hk, f"{failed_hk} could not be registered with the new shortcut settings."
+        return failed_hk, f"{failed_hk} is unavailable or already used by another app."
 
     def _set_recording_muted(self, muted: bool):
         """Apply a temporary capture mute without ending the active session."""
@@ -1385,20 +1596,25 @@ class FlowOrchestrator:
         threading.Thread(target=_reset_idle, daemon=True).start()
         return res
 
-    def start_hotkey_listener(self):
+    def start_hotkey_listener(self, report: bool = True) -> Optional[Dict[str, Any]]:
         """
         Registers native Win32 global hotkeys using RegisterHotKey.
         Supports both Toggle Mode and Push-to-Talk Mode.
         Existing profiles retain the former aliases until the user explicitly
         chooses a shortcut. After that, only their chosen key controls dictation.
         Auxiliary actions retain their dedicated shortcuts across changes.
+
+        Returns the registration result (see `_evaluate_hotkey_registration`), or None
+        when nothing was started. With report=False the caller decides what to show.
         """
         if getattr(self, "_stopped", False):
-            return
+            return None
+        clean_hk = str(self.config.get("hotkey", "Ctrl+Shift+Space")).replace("<", "").replace(">", "").strip()
+        mute_registration: Optional[tuple] = None
         try:
             from engine.hotkey_service import TapLatch
             if self.hotkey_service.is_alive():
-                return
+                return None
             self._tap_latch = TapLatch(
                 on_start=self.start_dictation,
                 on_stop=self.stop_dictation_and_process,
@@ -1413,12 +1629,13 @@ class FlowOrchestrator:
             if conflict:
                 raise ValueError(f"Dictation shortcut conflicts with {conflict}.")
 
+            dictation_alias_ids: Dict[Any, str] = {}
             if mode == "push_to_talk":
                 # Push-to-talk with TapLatch double-tap hands-free support
-                self.hotkey_service.register(clean_hk, self._tap_latch.press, on_release=self._tap_latch.release)
+                primary_id = self.hotkey_service.register(clean_hk, self._tap_latch.press, on_release=self._tap_latch.release)
             else:
                 # Toggle: press once to start, press again to stop
-                self.hotkey_service.register(clean_hk, self.toggle_dictation)
+                primary_id = self.hotkey_service.register(clean_hk, self.toggle_dictation)
 
             if not self.config.get("hotkey_exclusive", False):
                 # Backward compatibility: do not silently remove F9 from an
@@ -1426,25 +1643,27 @@ class FlowOrchestrator:
                 primary_code = parse_hotkey_string(clean_hk)
                 if primary_code != parse_hotkey_string("F9"):
                     if mode == "push_to_talk":
-                        self.hotkey_service.register("F9", self._tap_latch.press, on_release=self._tap_latch.release)
+                        alias_id = self.hotkey_service.register("F9", self._tap_latch.press, on_release=self._tap_latch.release)
                     else:
-                        self.hotkey_service.register("F9", self.toggle_dictation)
+                        alias_id = self.hotkey_service.register("F9", self.toggle_dictation)
+                    dictation_alias_ids[alias_id] = "F9"
                 if primary_code != parse_hotkey_string("Ctrl+Alt+Space"):
-                    self.hotkey_service.register("Ctrl+Alt+Space", self.toggle_dictation)
+                    alias_id = self.hotkey_service.register("Ctrl+Alt+Space", self.toggle_dictation)
+                    dictation_alias_ids[alias_id] = "Ctrl+Alt+Space"
 
             for shortcut, callback in self._auxiliary_hotkeys.items():
                 self.hotkey_service.register(shortcut, callback)
 
             if self.config.get("hold_to_mute_enabled", False):
                 mute_shortcut = self.config.get("mute_hotkey", "Ctrl+Space")
-                self.hotkey_service.register(
+                mute_id = self.hotkey_service.register(
                     mute_shortcut,
                     lambda: self._set_recording_muted(True),
                     on_release=lambda: self._set_recording_muted(False),
                 )
-                self._mute_hotkey_registered = True
-            else:
-                self._mute_hotkey_registered = False
+                mute_registration = (mute_id, mute_shortcut)
+            # Set from the real registration result in _evaluate_hotkey_registration.
+            self._mute_hotkey_registered = False
 
             # Register Ctrl+Alt+V and Alt+Shift+Z (Paste Last) and Alt+Shift+X (Copy Last) for instant recovery (Wispr Flow / Hex alignment)
             for hk in ("Ctrl+Alt+V", "Alt+Shift+Z"):
@@ -1465,15 +1684,124 @@ class FlowOrchestrator:
             service_name = self.hotkey_service.__class__.__name__
             if success:
                 print(f"[Orchestrator] {service_name} active: '{clean_hk}' (mode={mode}), auxiliary and recovery shortcuts")
-            if self.hotkey_service.stats['errors']:
-                err_summary = "; ".join(self.hotkey_service.stats['errors'])
-                print(f"[Orchestrator Warning] {service_name} encountered errors: {err_summary}")
-                self._notify(AppState.ERROR, {
-                    "message": f"Hotkey conflict: {err_summary}",
-                    "notice": "Shortcut already in use by another app"
-                })
+            result = self._evaluate_hotkey_registration(success, clean_hk, primary_id, dictation_alias_ids,
+                                                        mute_registration)
         except Exception as e:
             print(f"[Orchestrator Error] Failed to start hotkey service: {e}")
+            result = self._failed_hotkey_registration(clean_hk, e)
+        if report:
+            self._report_hotkey_registration(result)
+        return result
+
+    def _failed_hotkey_registration(self, primary_hk: str, exc: Exception) -> Dict[str, Any]:
+        """Result for a shortcut service that raised before reporting per-shortcut outcomes."""
+        self._hotkey_primary_ok = False
+        self._hotkey_dictation_ok = False
+        self._mute_hotkey_registered = False
+        return {
+            "started": False,
+            "primary_hk": primary_hk,
+            "primary_ok": False,
+            "dictation_ok": False,
+            "working_aliases": [],
+            "blocked": [],
+            "reported_errors": [str(exc)],
+            "service_name": self.hotkey_service.__class__.__name__,
+            "mute_hk": None,
+            "mute_ok": None,
+            "error": str(exc),
+        }
+
+    def _evaluate_hotkey_registration(self, success: Any, primary_hk: str, primary_id: Any,
+                                      dictation_alias_ids: Dict[Any, str],
+                                      mute_registration: Optional[tuple] = None) -> Dict[str, Any]:
+        """Summarise which shortcuts registered after `hotkey_service.start()`.
+
+        `success is False` means the service never started. Older services and test
+        doubles return None from start() and have no per-shortcut accessors; for those,
+        a shortcut counts as registered unless the service reported errors.
+        """
+        service = self.hotkey_service
+        is_registered = getattr(service, "is_registered", None)
+        failed_fn = getattr(service, "failed_hotkeys", None)
+        reported_errors = list(getattr(service, "stats", {}).get("errors", []))
+        started = success is not False
+
+        mute_id, mute_hk = mute_registration if mute_registration else (None, None)
+        if callable(is_registered) and callable(failed_fn):
+            primary_ok = started and bool(is_registered(primary_id))
+            working_aliases = [name for hk_id, name in dictation_alias_ids.items()
+                               if started and is_registered(hk_id)]
+            blocked = list(failed_fn()) if started else []
+            mute_ok = None if mute_registration is None else (started and bool(is_registered(mute_id)))
+        else:
+            primary_ok = started and not reported_errors
+            working_aliases = []
+            blocked = []
+            mute_ok = None if mute_registration is None else primary_ok
+
+        dictation_ok = primary_ok or bool(working_aliases)
+        logger.info(
+            "Shortcut registration: started=%s dictation=%s ok=%s working_aliases=%s mute=%s mute_ok=%s blocked=%s",
+            started, primary_hk, primary_ok, working_aliases, mute_hk, mute_ok, blocked,
+        )
+        self._hotkey_primary_ok = primary_ok
+        self._hotkey_dictation_ok = dictation_ok
+        self._mute_hotkey_registered = bool(mute_ok)
+        return {
+            "started": started,
+            "primary_hk": primary_hk,
+            "primary_ok": primary_ok,
+            "dictation_ok": dictation_ok,
+            "working_aliases": working_aliases,
+            "blocked": blocked,
+            "reported_errors": reported_errors,
+            "service_name": service.__class__.__name__,
+            "mute_hk": mute_hk,
+            "mute_ok": mute_ok,
+            "error": None,
+        }
+
+    def _report_hotkey_registration(self, result: Dict[str, Any]) -> None:
+        """Raise an error only when dictation has no working shortcut; otherwise warn once."""
+        primary_hk = result["primary_hk"]
+        blocked = result["blocked"]
+        working_aliases = result["working_aliases"]
+        reported_errors = result["reported_errors"]
+        if result["primary_ok"]:
+            if blocked:
+                self._emit_notice({
+                    "level": "warning",
+                    "title": "FlowPilot shortcuts",
+                    "message": (f"Dictation shortcut {primary_hk} is ready. Some extra shortcuts are in use "
+                                f"by another app: {', '.join(blocked)}."),
+                    "blocked": blocked,
+                })
+            return
+
+        if working_aliases:
+            message = (f"Dictation shortcut {primary_hk} is in use by another app. {working_aliases[0]} still "
+                       f"starts dictation; choose another shortcut in Settings.")
+        elif result.get("error"):
+            message = (f"Dictation has no working shortcut: the shortcut service failed ({result['error']}). "
+                       f"Restart FlowPilot or choose another shortcut in Settings.")
+        else:
+            message = (f"Dictation has no working shortcut: {primary_hk} could not be registered. "
+                       f"Choose another shortcut in Settings.")
+        if reported_errors:
+            print(f"[Orchestrator Warning] {result['service_name']} encountered errors: {'; '.join(reported_errors)}")
+        self._notify(AppState.ERROR, {
+            "message": message,
+            "notice": "Dictation shortcut unavailable",
+        })
+
+    def _emit_notice(self, payload: Dict[str, Any]) -> None:
+        callback = getattr(self, "on_notice", None)
+        if callable(callback):
+            try:
+                callback(payload)
+            except Exception as exc:
+                logger.warning("Notice delivery failed: %s", exc)
 
     def stop_hotkey_listener(self):
         """
@@ -1606,6 +1934,6 @@ class FlowOrchestrator:
         if not self.config.get("telemetry_enabled", False):
             return
         try:
-            append_local_event(data, Path.home() / ".flowpilot")
+            append_local_event(data, get_config_dir())
         except Exception as exc:
             logger.warning("Could not write opt-in pilot metrics: %s", exc)

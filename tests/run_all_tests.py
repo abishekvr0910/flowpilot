@@ -92,6 +92,10 @@ TESTS = [
     ("Wispr-Flow-Class Competitive Leapfrog Upgrades", "tests/test_wispr_leapfrog_upgrades.py"),
     ("Single-Instance IPC Window Activation & Tray UX", "tests/test_single_instance_ipc.py"),
     ("Idle Microphone Stream Backoff", "tests/test_idle_mic_backoff.py"),
+    ("Slice 1 Dictation Safety, Hook Worker & Profile Isolation", "tests/test_slice1_dictation_safety.py"),
+    ("Hotkey Conflict Notice (Error Only Without a Working Dictation Shortcut)", "tests/test_hotkey_conflict_notice.py"),
+    ("Keep Microphone Ready, Recording-Ready Cue & Settings Saves", "tests/test_keep_mic_ready.py"),
+    ("Clipboard Snapshot & Conditional Restore After Paste", "tests/test_clipboard_restore.py"),
 ]
 
 

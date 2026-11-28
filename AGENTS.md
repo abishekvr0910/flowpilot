@@ -33,7 +33,7 @@ python -X utf8 tests/test_writing_intelligence.py
 python -m PyInstaller flowpilot.spec --noconfirm
 
 # Package release archive with Authenticode signing and checksum manifests
-python scripts/package_windows_release.py --bundle dist/FlowPilot --archive dist/FlowPilot-v3.1.0-windows-x64.zip
+python scripts/package_windows_release.py --bundle dist/FlowPilot --archive dist/FlowPilot-v3.2.3-windows-x64.zip
 ```
 
 ## Specifications

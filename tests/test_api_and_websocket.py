@@ -246,11 +246,22 @@ def test_api_and_websocket_pipeline():
         # hosted CI deterministic without permitting a production default mic
         # fallback when no endpoint exists.
         fake_devices = [{"index": 0, "name": "API Test Input", "host_api": "Windows WASAPI", "max_input_channels": 1}]
-        fake_stream = MagicMock()
-        fake_stream.active = True
+
+        def virtual_input_stream(**kwargs):
+            # Like a working driver, the stream delivers audio once started; FlowPilot
+            # reports "listening" only after the first frames arrive.
+            stream = MagicMock()
+            stream.active = True
+            callback = kwargs.get("callback")
+            frames = max(1, int(kwargs.get("samplerate", 16000)) // 100)
+            channels = int(kwargs.get("channels", 1))
+            stream.start.side_effect = lambda: callback and callback(
+                np.zeros((frames, channels), dtype=np.float32), frames, None, None)
+            return stream
+
         with patch("engine.audio_devices.get_audio_input_devices", return_value=fake_devices), \
              patch("engine.audio_devices.sd.default.device", [0, -1]), \
-             patch("engine.audio_recorder.sd.InputStream", return_value=fake_stream):
+             patch("engine.audio_recorder.sd.InputStream", side_effect=virtual_input_stream):
             success = asyncio.run(client_test())
     finally:
         if test_server:

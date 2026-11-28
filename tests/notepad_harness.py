@@ -10,12 +10,10 @@ from typing import NamedTuple, Optional
 
 import win32gui
 import win32process
-import win32api
 import win32con
 
 
-_OWNED_TEST_HWNDS: set[int] = set()
-_OWNED_NEW_PIDS: set[int] = set()
+_OWNED_WINDOWS: dict[int, int] = {}
 
 
 def _snapshot_existing_notepads() -> tuple[set[int], set[int]]:
@@ -51,14 +49,16 @@ def open_test_notepad(timeout: float = 10.0) -> tuple[int, subprocess.Popen, Pat
     preexisting_hwnds, preexisting_pids = _snapshot_existing_notepads()
 
     fd, filename = tempfile.mkstemp(prefix="flowpilot-audit-", suffix=".txt")
-    os.close(fd)
+    # A known nonempty document lets the observer distinguish readable text
+    # from a control that does not expose its buffer.
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(b"FlowPilot test document.\r\n")
     fixture = Path(filename)
     process = subprocess.Popen(["notepad.exe", str(fixture)])
     deadline = time.monotonic() + timeout
     observed = []
     while time.monotonic() < deadline:
         exact_candidates = []
-        new_window_candidates = []
         observed = []
 
         def _find(hwnd, _):
@@ -72,20 +72,16 @@ def open_test_notepad(timeout: float = 10.0) -> tuple[int, subprocess.Popen, Pat
                         return True
                     if fixture.name.casefold() in title.casefold():
                         exact_candidates.append(hwnd)
-                    elif hwnd not in preexisting_hwnds:
-                        new_window_candidates.append(hwnd)
             except Exception:
                 pass
             return True
 
         win32gui.EnumWindows(_find, None)
-        chosen = exact_candidates[0] if exact_candidates else (new_window_candidates[0] if new_window_candidates else 0)
+        chosen = exact_candidates[0] if len(exact_candidates) == 1 else 0
         if chosen:
-            if chosen not in preexisting_hwnds:
-                _OWNED_TEST_HWNDS.add(int(chosen))
             _, chosen_pid = win32process.GetWindowThreadProcessId(chosen)
-            if chosen_pid and int(chosen_pid) not in preexisting_pids:
-                _OWNED_NEW_PIDS.add(int(chosen_pid))
+            if chosen not in preexisting_hwnds and chosen_pid not in preexisting_pids:
+                _OWNED_WINDOWS[int(chosen)] = int(chosen_pid)
             return chosen, process, fixture
         time.sleep(0.1)
 
@@ -97,58 +93,34 @@ def cleanup_test_fixture(fixture: Optional[Path], hwnd: int = 0, process: Option
     """Close only test-owned Notepad windows/processes; never force-kill pre-existing user Notepad sessions."""
     from engine.text_injector import TextInjector
 
-    is_owned_window = bool(hwnd and int(hwnd) in _OWNED_TEST_HWNDS)
+    owned_pid = _OWNED_WINDOWS.pop(int(hwnd), None)
     if hwnd and win32gui.IsWindow(hwnd):
         title = (win32gui.GetWindowText(hwnd) or "").casefold()
         matches_fixture = bool(fixture is not None and fixture.name.casefold() in title)
-        if is_owned_window:
+        if matches_fixture:
             try:
                 edit = TextInjector._find_edit_control(hwnd)
                 if edit and edit != hwnd and win32gui.IsWindow(edit):
                     win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, "")
-            except Exception:
-                pass
-            try:
-                win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
-                time.sleep(0.2)
-                if win32gui.IsWindow(hwnd) and _force_foreground(hwnd):
-                    win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)
-                    win32api.keybd_event(ord("N"), 0, 0, 0)
-                    win32api.keybd_event(ord("N"), 0, win32con.KEYEVENTF_KEYUP, 0)
-                    win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
-                    time.sleep(0.2)
-            except Exception:
-                pass
-            if win32gui.IsWindow(hwnd):
-                try:
-                    _, pid = win32process.GetWindowThreadProcessId(hwnd)
-                    if pid and int(pid) in _OWNED_NEW_PIDS:
-                        import psutil
-                        if psutil.pid_exists(pid):
-                            psutil.Process(pid).kill()
-                        _OWNED_NEW_PIDS.discard(int(pid))
-                except Exception:
-                    pass
-            _OWNED_TEST_HWNDS.discard(int(hwnd))
-        elif matches_fixture:
-            # Tab opened inside a pre-existing user Notepad instance: clear test buffer only, never kill PID
-            try:
-                edit = TextInjector._find_edit_control(hwnd)
-                if edit and edit != hwnd and win32gui.IsWindow(edit):
-                    win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, "")
+                    # Classic Notepad hosts exactly one document in its owning process.
+                    # A modern Notepad may share a window with unrelated tabs.
+                    if (process and owned_pid == process.pid and process.poll() is None
+                            and win32gui.GetClassName(edit) == "Edit"
+                            and win32process.GetWindowThreadProcessId(hwnd)[1] == process.pid):
+                        win32gui.SendMessage(edit, win32con.EM_SETMODIFY, 0, 0)
+                        win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+                        try:
+                            process.wait(timeout=1)
+                        except subprocess.TimeoutExpired:
+                            if (win32gui.IsWindow(hwnd)
+                                    and fixture.name.casefold() in win32gui.GetWindowText(hwnd).casefold()):
+                                process.terminate()
             except Exception:
                 pass
     if fixture is not None:
         try:
             fixture.unlink(missing_ok=True)
         except OSError:
-            pass
-    if process and process.poll() is None:
-        try:
-            if process.pid in _OWNED_NEW_PIDS:
-                process.terminate()
-                _OWNED_NEW_PIDS.discard(process.pid)
-        except Exception:
             pass
 
 
@@ -229,8 +201,8 @@ def _force_foreground(hwnd: int) -> bool:
         attached = []
         for a, b in pairs:
             try:
-                if win32process.AttachThreadInput(a, b, True):
-                    attached.append((a, b))
+                win32process.AttachThreadInput(a, b, True)
+                attached.append((a, b))
             except Exception:
                 pass
         try:
@@ -261,7 +233,7 @@ def focus_notepad_document(hwnd: int, timeout: float = 6.0) -> bool:
         if not _force_foreground(hwnd):
             TextInjector._safe_set_foreground(hwnd)
         fg = win32gui.GetForegroundWindow()
-        if fg != 0 and not TextInjector._is_same_window_hierarchy(hwnd, fg):
+        if not fg or not TextInjector._is_same_window_hierarchy(hwnd, fg):
             time.sleep(0.05)
             continue
         edit = TextInjector._find_edit_control(hwnd)
@@ -284,7 +256,7 @@ def focus_notepad_document(hwnd: int, timeout: float = 6.0) -> bool:
             if foc == edit:
                 return True
             try:
-                if hasattr(win32gui, "IsChild") and (win32gui.IsChild(edit, foc) or win32gui.IsChild(foc, edit) or win32gui.IsChild(hwnd, foc)):
+                if win32gui.IsChild(edit, foc):
                     return True
             except Exception:
                 pass
@@ -296,10 +268,8 @@ def focus_notepad_document(hwnd: int, timeout: float = 6.0) -> bool:
         attached = False
         try:
             if own_thread != edit_thread:
-                attached = bool(win32process.AttachThreadInput(own_thread, edit_thread, True))
-                if not attached:
-                    time.sleep(0.05)
-                    continue
+                win32process.AttachThreadInput(own_thread, edit_thread, True)
+                attached = True
             win32gui.SetFocus(edit)
         except Exception:
             pass
@@ -308,7 +278,7 @@ def focus_notepad_document(hwnd: int, timeout: float = 6.0) -> bool:
                 win32process.AttachThreadInput(own_thread, edit_thread, False)
         time.sleep(0.03)
         fg_now = win32gui.GetForegroundWindow()
-        fg_ok = (fg_now == 0 or TextInjector._is_same_window_hierarchy(hwnd, fg_now))
+        fg_ok = bool(fg_now and TextInjector._is_same_window_hierarchy(hwnd, fg_now))
         if fg_ok and (_check_focus(top_thread) or (edit_thread != top_thread and _check_focus(edit_thread))):
             return True
     edit = TextInjector._find_edit_control(hwnd) if win32gui.IsWindow(hwnd) else 0
@@ -351,12 +321,19 @@ def paste_and_verify_notepad(text: str, expected: str, hwnd: int) -> NotepadPast
                 error=f"Could not focus document for HWND {hwnd}",
             )
 
+        baseline = TextInjector.read_window_buffer(hwnd)
+        needle = expected.strip().replace("\r\n", "\n").casefold()
+        if baseline is None or not needle:
+            return NotepadPasteResult(False, attempt, False, False, "UNVERIFIED",
+                                      "A readable baseline and an expected phrase are required.")
+        baseline_count = baseline.replace("\r\n", "\n").casefold().count(needle)
         result = TextInjector.inject_with_status(text, hwnd)
         last_status = str(result.status)
         last_error = result.error_message
 
         if result.status not in (InjectionStatus.SENT_UNVERIFIED, InjectionStatus.CONFIRMED_INSERTED):
-            if result.status == InjectionStatus.FAILED_RECOVERY_AVAILABLE and attempt == 0:
+            if (result.status == InjectionStatus.FAILED_RECOVERY_AVAILABLE and attempt == 0
+                    and TextInjector.read_window_buffer(hwnd) == baseline):
                 continue
             return NotepadPasteResult(
                 verified=False,
@@ -367,42 +344,23 @@ def paste_and_verify_notepad(text: str, expected: str, hwnd: int) -> NotepadPast
                 error=last_error,
             )
 
-        if TextInjector.verify_text_injected(expected, hwnd, timeout=5.0):
-            first_success = (attempt == 0)
-            recovered = (attempt > 0)
-            return NotepadPasteResult(
-                verified=True,
-                retries=attempt,
-                first_attempt_success=first_success,
-                recovered=recovered,
-                status=last_status,
-            )
-
-        document = TextInjector.read_window_buffer(hwnd)
-        if document is not None and expected.casefold() in document.casefold():
-            first_success = (attempt == 0)
-            recovered = (attempt > 0)
-            return NotepadPasteResult(
-                verified=True,
-                retries=attempt,
-                first_attempt_success=first_success,
-                recovered=recovered,
-                status=last_status,
-            )
-
+        # The full phrase must appear in this fixture. A shared prefix could
+        # otherwise pass when the tail of the dictation was lost.
+        deadline = time.monotonic() + 5.0
+        while True:
+            document = TextInjector.read_window_buffer(hwnd)
+            if document is not None:
+                normalized = document.replace("\r\n", "\n").casefold()
+                if needle and normalized.count(needle) > baseline_count:
+                    return NotepadPasteResult(True, attempt, attempt == 0, attempt > 0, last_status)
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.06)
+        if document != baseline:
+            return NotepadPasteResult(False, attempt, False, False, "UNVERIFIED",
+                                      "Document unreadable or changed after dispatch; inspect before retrying.")
         if attempt == 0:
             time.sleep(0.15)
-            continue
-
-        if document is None:
-            return NotepadPasteResult(
-                verified=False,
-                retries=attempt,
-                first_attempt_success=False,
-                recovered=False,
-                status="OPAQUE_TARGET",
-                error="Document buffer could not be queried via Win32",
-            )
 
     return NotepadPasteResult(
         verified=False,

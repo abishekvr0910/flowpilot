@@ -51,7 +51,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "hold_to_mute_enabled": False,
     "mute_hotkey": "Ctrl+Space",
     "hotkey_mode": "toggle",  # "toggle" (press to start, press to stop) or "push_to_talk"
-    "active_tone_mode": "developer",  # "verbatim", "cleaned", "developer", "casual", "email"
+    "active_tone_mode": "developer",  # one of ProfileResolver.VALID_PROFILES, e.g. "developer", "professional", "casual", "email", "verbatim"
     "auto_detect_active_app": True,
     "custom_vocabulary": [
         "Kubernetes", "GraphQL", "FastAPI", "Pydantic", "PostgreSQL",
@@ -68,6 +68,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "local_llm_model": "",  # Explicit model identity required; no silent guessing
     "local_llm_timeout": 3.0,  # Strict wall-clock deadline in seconds
     "local_text_repair_enabled": False,  # Feature 30: Opt-in local SLM text repair sandbox (Spec 0004)
+    "user_transforms_enabled": False,  # Option A: disabled by default on new & upgraded profiles until explicit opt-in
+    "user_transform_timeout_sec": 3.0,  # Hard deadline covering cold worker boot, script loading & execution
     "audio_input_selection": {"mode": "default"},  # Feature 28: Persistent endpoint identity or system default
     "sound_effects_enabled": True,  # Subtle earcon chimes on dictation start/stop
     "post_roll_ms": 150,  # Push-to-talk acoustic tail buffer (0 to 300ms)

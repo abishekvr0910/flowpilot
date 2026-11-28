@@ -238,34 +238,57 @@ class TestWisprLeapfrogUpgrades(unittest.TestCase):
         self.assertIn("10 kopii", out_pl_num.lower())
 
     def test_user_transforms_and_clipboard_privacy(self):
-        # 1. User-scriptable transform integration in ~/.flowpilot/transforms.py
+        # 1. Option A default: user scripts stay off until explicitly enabled,
+        # strictly isolated inside a dedicated disposable directory for this test.
+        from unittest.mock import patch
         from engine.config import get_config_dir
         from engine.user_transforms import UserTransformManager
-        UserTransformManager._instance = None
 
-        transforms_file = get_config_dir() / "transforms.py"
         script = (
             "def transform_jira_issue(text, context=None):\n"
             "    import re\n"
             "    return re.sub(r'\\bissue\\s+(\\d+)\\b', r'FLOW-\\1', text, flags=re.IGNORECASE)\n"
         )
-        transforms_file.write_text(script, encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="fp_leapfrog_hooks_") as hook_dir:
+            hook_cfg_dir = Path(hook_dir)
+            with patch.dict(
+                os.environ,
+                {
+                    "FLOWPILOT_CONFIG_DIR": str(hook_cfg_dir),
+                    "FLOWPILOT_CONFIG_FILE": str(hook_cfg_dir / "config.json"),
+                },
+            ):
+                UserTransformManager._shutdown_singleton()
+                UserTransformManager._instance = None
+                transforms_file = get_config_dir() / "transforms.py"
+                transforms_file.write_text(script, encoding="utf-8")
+                try:
+                    proc_default_off = ContextProcessor({"active_tone_mode": "general"})
+                    res_off = proc_default_off.process(
+                        "please review issue 4099 immediately",
+                        {"title": "Slack", "process_name": "slack.exe"},
+                    )
+                    self.assertNotIn("FLOW-4099", res_off)
 
-        proc = ContextProcessor({"active_tone_mode": "general"})
-        res = proc.process("please review issue 4099 immediately", {"title": "Slack", "process_name": "slack.exe"})
-        self.assertIn("FLOW-4099", res)
+                    proc_opted_in = ContextProcessor({"active_tone_mode": "general", "user_transforms_enabled": True})
+                    res_on = proc_opted_in.process(
+                        "please review issue 4099 immediately",
+                        {"title": "Slack", "process_name": "slack.exe"},
+                    )
+                    self.assertIn("FLOW-4099", res_on)
+                finally:
+                    transforms_file.unlink(missing_ok=True)
+                    UserTransformManager._shutdown_singleton()
+                    UserTransformManager._instance = None
 
-        # Clean up transforms file so it doesn't affect subsequent tests
-        try:
-            transforms_file.unlink(missing_ok=True)
-            UserTransformManager._instance = None
-        except Exception:
-            pass
-
-        # 2. Windows clipboard exclusion flags for privacy (zero history/cloud retention)
-        from engine.text_injector import TextInjector
-        # Must execute cleanly on Windows without raising exceptions
-        TextInjector._exclude_clipboard_from_history_and_cloud()
+        # 2. Windows clipboard exclusion flags for privacy (zero history/cloud retention).
+        # The markers travel with every dictation write; checked without touching the clipboard.
+        from engine.clipboard_snapshot import EXCLUSION_MARKERS
+        self.assertEqual(dict(EXCLUSION_MARKERS), {
+            "ExcludeClipboardContentFromMonitorProcessing": 1,
+            "CanIncludeInClipboardHistory": 0,
+            "CanUploadToCloudClipboard": 0,
+        })
 
     def test_long_prompt_and_duration_sequence_overflow_resilience(self):
         # Verify that an oversized prompt (>200 tokens) combined with audio never triggers

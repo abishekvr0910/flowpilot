@@ -14,6 +14,8 @@ import shutil
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
+from engine.config import get_config_dir
+
 
 MAX_IMAGE_FILE_SIZE = 1024 * 1024  # 1 MiB
 MAX_IMAGE_DIMENSION = 512          # 512x512 max source resolution
@@ -136,10 +138,8 @@ class CompanionAssetManager:
     def __init__(self, storage_dir: Optional[Path] = None):
         if storage_dir is not None:
             self.base_dir = Path(storage_dir)
-        elif os.environ.get("FLOWPILOT_CONFIG_DIR"):
-            self.base_dir = Path(os.environ["FLOWPILOT_CONFIG_DIR"])
         else:
-            self.base_dir = Path.home() / ".flowpilot"
+            self.base_dir = get_config_dir()
             
         self.creations_dir = self.base_dir / "companions"
         self.creations_dir.mkdir(parents=True, exist_ok=True)

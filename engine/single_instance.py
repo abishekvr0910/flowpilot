@@ -31,11 +31,11 @@ class SingleInstance:
             except Exception:
                 pass
         else:
-            # POSIX (Linux / macOS) file lock
+            # POSIX (Linux / macOS) file lock scoped per active profile directory
             try:
                 import fcntl
-                from pathlib import Path
-                lock_path = Path.home() / ".flowpilot" / "flowpilot.lock"
+                from engine.config import get_config_dir
+                lock_path = get_config_dir() / "flowpilot.lock"
                 lock_path.parent.mkdir(parents=True, exist_ok=True)
                 self.lock_file = open(lock_path, "w")
                 fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)

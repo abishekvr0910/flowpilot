@@ -30,8 +30,51 @@ class _UpdateResultRelay(QObject):
 
 from engine.language_registry import LanguageRegistry
 from engine.personalization import PersonalizationEngine
-from engine.hotkey_service import Win32HotkeyService
+from engine.hotkey_service import Win32HotkeyService, parse_hotkey_string
 from ui.workspace_style import workspace_style, label, harmonize_legacy_styles, guard_wheel_events
+
+DEFAULT_IDLE_MIC_RELEASE_SEC = 60.0
+
+# Settings this dialog writes, with the names shown when a save is only partly applied.
+_SAVE_LABELS = {
+    "hotkey": "Dictation shortcut",
+    "hotkey_mode": "Shortcut mode",
+    "hold_to_mute_enabled": "Hold-to-mute",
+    "mute_hotkey": "Mute shortcut",
+    "idle_mic_backoff_sec": "Keep microphone ready",
+    "local_model_size": "Speech model",
+    "language": "Language",
+    "active_tone_mode": "Writing style",
+    "ducking_enabled": "Silence background audio",
+    "sound_effects_enabled": "Chimes",
+    "smart_pause_during_calls": "Smart Pause During Calls",
+    "check_for_updates": "Update checks",
+}
+_SHORTCUT_SECTION_KEYS = ("hotkey", "hotkey_mode", "hold_to_mute_enabled", "mute_hotkey", "idle_mic_backoff_sec")
+
+
+def _same_shortcut(a: Any, b: Any) -> bool:
+    """Compare shortcuts by keys, so '<ctrl>+<shift>+<space>' equals 'Ctrl+Shift+Space'."""
+    if a == b:
+        return True
+    if not a or not b:
+        return False
+    try:
+        clean = lambda s: str(s).replace("<", "").replace(">", "").strip()  # noqa: E731
+        return parse_hotkey_string(clean(a)) == parse_hotkey_string(clean(b))
+    except ValueError:
+        return False
+
+
+def _same_setting(key: str, a: Any, b: Any) -> bool:
+    if key in ("hotkey", "mute_hotkey"):
+        return _same_shortcut(a, b)
+    if key == "idle_mic_backoff_sec":
+        try:
+            return float(a or 0.0) == float(b or 0.0)
+        except (TypeError, ValueError):
+            return a == b
+    return a == b
 
 class SettingsDialog(QDialog):
     def __init__(
@@ -47,6 +90,7 @@ class SettingsDialog(QDialog):
         if embedded:
             self.setWindowFlags(Qt.Widget)
         self.config = dict(config)
+        self._initial_config = dict(config)
         self.on_save = on_save
         self.personalization = personalization or PersonalizationEngine()
         self._active_download_size = "small"
@@ -317,6 +361,24 @@ class SettingsDialog(QDialog):
 
         self.lbl_hotkey_status = QLabel("")
         vbox.addWidget(self.lbl_hotkey_status)
+
+        # Keep microphone ready (opt-in). Reuses idle_mic_backoff_sec: 0 keeps the stream open.
+        release_sec = self._initial_release_seconds()
+        self.chk_keep_mic_ready = QCheckBox("Keep microphone ready (capture words spoken as you press the shortcut)")
+        self.chk_keep_mic_ready.setChecked(release_sec <= 0)
+        vbox.addWidget(self.chk_keep_mic_ready)
+        release_after = int(release_sec) if release_sec > 0 else int(DEFAULT_IDLE_MIC_RELEASE_SEC)
+        self.lbl_keep_mic_ready = label(
+            "When on, FlowPilot keeps the selected microphone open while it runs, so the first words you say "
+            "as you press the shortcut are captured. Windows shows the microphone as in use, and some Bluetooth "
+            "headsets switch to call-quality audio while their microphone is open. Audio stays on this PC in a "
+            "short memory buffer, and the microphone is released when you quit. "
+            f"When off, FlowPilot releases an idle microphone after {release_after} seconds; after that, start "
+            "speaking when the recording indicator appears.",
+            "muted",
+        )
+        self.lbl_keep_mic_ready.setWordWrap(True)
+        vbox.addWidget(self.lbl_keep_mic_ready)
 
         # Audio Ducking Checkbox
         self.chk_ducking = QCheckBox("Silence background music / video while dictating")
@@ -608,6 +670,61 @@ class SettingsDialog(QDialog):
         self._populate_history()
         self.on_save(self.config)
 
+    def _initial_release_seconds(self) -> float:
+        try:
+            return float(self._initial_config.get("idle_mic_backoff_sec", DEFAULT_IDLE_MIC_RELEASE_SEC) or 0.0)
+        except (TypeError, ValueError):
+            return DEFAULT_IDLE_MIC_RELEASE_SEC
+
+    def _report_unapplied_save(self, requested: Dict[str, Any]) -> None:
+        """Tell the user exactly which requested settings FlowPilot did not apply.
+
+        Reads the saved configuration back, so the message and the shortcut controls reflect
+        what FlowPilot is actually using after a refusal or a shortcut rollback.
+        """
+        from engine.config import load_config
+        applied = load_config()
+        changed = [k for k in _SAVE_LABELS
+                   if k in requested and not _same_setting(k, requested.get(k), self._initial_config.get(k))]
+        not_applied = [k for k in changed if not _same_setting(k, requested.get(k), applied.get(k))]
+        applied_changes = [k for k in changed if k not in not_applied]
+
+        def describe(key: str) -> str:
+            name = _SAVE_LABELS[key]
+            if key in ("hotkey", "mute_hotkey"):
+                return f"{name} {requested.get(key)} (FlowPilot is still using {applied.get(key)})"
+            return name
+
+        details = "; ".join(describe(k) for k in not_applied) or "the selected shortcut"
+        if applied_changes:
+            message = (f"Not applied: {details}. Your other changes were saved. "
+                       "The shortcut settings now show what FlowPilot is using.")
+            for key in _SHORTCUT_SECTION_KEYS:
+                if key in applied:
+                    self.config[key] = applied[key]
+                    self._initial_config[key] = applied[key]
+            for key in applied_changes:
+                self._initial_config[key] = applied.get(key)
+            self._refresh_shortcut_controls(applied)
+        else:
+            message = f"Nothing was saved because FlowPilot could not apply: {details}. Choose another key and save again."
+        QMessageBox.warning(self, "Settings Not Applied", message)
+
+    def _refresh_shortcut_controls(self, applied: Dict[str, Any]) -> None:
+        self.combo_shortcut.setCurrentText(
+            str(applied.get("hotkey", "Ctrl+Shift+Space")).replace("<", "").replace(">", "").strip())
+        if applied.get("hotkey_mode", "toggle") == "push_to_talk":
+            self.radio_ptt.setChecked(True)
+        else:
+            self.radio_toggle.setChecked(True)
+        self.chk_hold_mute.setChecked(bool(applied.get("hold_to_mute_enabled", False)))
+        self.combo_mute_shortcut.setCurrentText(str(applied.get("mute_hotkey", "Ctrl+Space")))
+        try:
+            keep_ready = float(applied.get("idle_mic_backoff_sec", DEFAULT_IDLE_MIC_RELEASE_SEC) or 0.0) <= 0
+        except (TypeError, ValueError):
+            keep_ready = False
+        self.chk_keep_mic_ready.setChecked(keep_ready)
+
     def _test_current_hotkey(self):
         hk = self.combo_shortcut.currentText().strip()
         if not hk:
@@ -861,8 +978,18 @@ class SettingsDialog(QDialog):
         if 0 <= idx < len(self.tone_options):
             self.config["active_tone_mode"] = self.tone_options[idx][0]
 
-        self.config["hotkey"] = self.combo_shortcut.currentText().strip()
-        self.config["hotkey_exclusive"] = True
+        new_hotkey = self.combo_shortcut.currentText().strip()
+        self.config["hotkey"] = new_hotkey
+        # Choosing a new shortcut retires the legacy F9/Ctrl+Alt+Space aliases; an unchanged
+        # shortcut keeps whatever alias policy the profile already has.
+        if not _same_shortcut(new_hotkey, self._initial_config.get("hotkey", "Ctrl+Shift+Space")):
+            self.config["hotkey_exclusive"] = True
+        keep_ready = self.chk_keep_mic_ready.isChecked()
+        initial_release = self._initial_release_seconds()
+        if keep_ready != (initial_release <= 0):
+            self.config["idle_mic_backoff_sec"] = (
+                0.0 if keep_ready else (initial_release if initial_release > 0 else DEFAULT_IDLE_MIC_RELEASE_SEC)
+            )
         self.config["hotkey_mode"] = "push_to_talk" if self.radio_ptt.isChecked() else "toggle"
         self.config["hold_to_mute_enabled"] = self.chk_hold_mute.isChecked()
         self.config["mute_hotkey"] = self.combo_mute_shortcut.currentText().strip()
@@ -875,9 +1002,11 @@ class SettingsDialog(QDialog):
         # Save personalization items
         self.personalization.save()
         
+        requested = dict(self.config)
         if self.on_save(self.config) is False:
-            QMessageBox.warning(self, "Settings Not Applied", "FlowPilot could not apply the selected shortcut. Please choose another key.")
+            self._report_unapplied_save(requested)
             return
+        self._initial_config = dict(self.config)
         if self.embedded:
             self.save_status.setText("Settings saved and applied.")
         else:

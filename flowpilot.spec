@@ -89,6 +89,7 @@ hidden_imports = [
     'engine.personalization',
     'engine.language_registry',
     'engine.selection_rewriter',
+    'engine.user_transforms',
     'engine.update_checker',
     'ui.companion_studio',
     'ui.companion_visibility_controller',

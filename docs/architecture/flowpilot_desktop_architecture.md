@@ -77,7 +77,7 @@ To ensure future portability to macOS and Linux while maintaining native OS resp
   - `engine/text_injector.py`
   - Captures foreground window HWND before recording.
   - Restores target focus via `win32process.AttachThreadInput` and `AllowSetForegroundWindow(-1)`.
-  - Preserves user clipboard: copies text -> sends synthetic `Ctrl + V` via `win32api.keybd_event` -> restores previous clipboard after 300ms.
+  - Preserves user clipboard: snapshots restorable formats (`engine/clipboard_snapshot.py`) -> copies text -> sends synthetic `Ctrl + V` via `win32api.keybd_event` -> after 1.8 s (3.5 s for slow apps, 5 s for remote sessions) restores the snapshot only if the clipboard still holds FlowPilot's text. If the clipboard holds content that can't be restored exactly, it is left alone and the text is typed or held for Copy Last.
 * **macOS Implementation Requirements:**
   - Direct Accessibility API: `AXUIElementCopyAttributeValue` with `kAXFocusedUIElementAttribute`, then `AXUIElementSetAttributeValue(focusedElem, kAXSelectedTextAttribute, text)`.
   - Fallback: AppleScript / `NSPasteboard` + simulated `Cmd + V` (`CGEventCreateKeyboardEvent`).

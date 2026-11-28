@@ -12,7 +12,7 @@ import threading
 from collections import deque
 import logging
 import time
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("FlowPilot.HotkeyService")
 
@@ -655,6 +655,15 @@ class Win32HotkeyService:
     def is_alive(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    def is_registered(self, hk_id: int) -> bool:
+        """True only if RegisterHotKey succeeded for this id during the last start()."""
+        info = self._hotkeys.get(hk_id)
+        return bool(info and info.get("registered"))
+
+    def failed_hotkeys(self) -> List[str]:
+        """Shortcut strings that are not currently registered, in registration order."""
+        return [info["str"] for info in self._hotkeys.values() if not info.get("registered")]
+
 
 class PynputHotkeyService:
     """
@@ -807,6 +816,15 @@ class PynputHotkeyService:
 
     def is_alive(self) -> bool:
         return self._running and self._listener is not None
+
+    def is_registered(self, hk_id: int) -> bool:
+        """A pynput listener matches every queued shortcut once it is running."""
+        return self.is_alive() and hk_id in self._hotkeys
+
+    def failed_hotkeys(self) -> List[str]:
+        if self.is_alive():
+            return []
+        return [info["str"] for info in self._hotkeys.values()]
 
 
 def get_hotkey_service():

@@ -12,7 +12,8 @@ The engine holds the whole dictation pipeline: audio capture, speech to text wit
 | audio_recorder.py | sounddevice capture, adaptive 0.35 to 0.85s pre-roll ring buffer, level driven silence auto stop |
 | audio_devices.py | Persistent microphone identity and fail closed resolution of missing or ambiguous inputs |
 | stt_engine.py | faster-whisper load and transcribe, model path resolution, Silero asset patching at import |
-| text_injector.py | Focus verified clipboard paste plus keybd_event injection, InjectionStatus truthfulness, clipboard restore |
+| text_injector.py | Focus verified clipboard paste plus keybd_event injection, InjectionStatus truthfulness, delayed conditional clipboard restore, typed or held delivery when the clipboard can't be restored |
+| clipboard_snapshot.py | Native Win32 clipboard snapshot of every faithfully restorable format, history exclusion markers, restore only when the sequence and text still match, under one ownership |
 | hotkey_service.py | RegisterHotKey message loop on its own thread plus pynput fallback, conflict tables |
 | window_inspector.py | Active window and process enumeration per OS |
 | companion_visibility.py | Pure Smart, Always and Hide presentation policy; no window content reads |

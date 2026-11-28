@@ -19,6 +19,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+# Dispatch isolated user-transform worker BEFORE heavyweight Qt/UI imports so frozen EXEs boot fast.
+if "--user-transform-worker" in sys.argv:
+    from engine.user_transforms import main as _user_transform_worker_main
+    sys.exit(_user_transform_worker_main())
+
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import QObject, Signal, Qt, QTimer
 
@@ -40,6 +45,7 @@ from engine.preference_learning import get_learning_engine
 class StateBridge(QObject):
     state_changed = Signal(dict)
     update_result = Signal(dict)  # emitted from the update-checker thread, delivered on the GUI thread
+    notice = Signal(dict)  # non-state warnings from the engine, delivered on the GUI thread
 
 class FlowPilotApp:
     def __init__(self, enforce_single_instance: bool = True):
@@ -96,11 +102,12 @@ class FlowPilotApp:
 
         # 1. Initialize Core Engine Orchestrator
         self.orchestrator = FlowOrchestrator(on_state_change=self._on_engine_state_change)
+        self.orchestrator.on_notice = self.bridge.notice.emit
 
         # 1b. Warm up audio capture without blocking the Qt startup on a USB driver.
         def warmup_microphone():
             try:
-                self.orchestrator.recorder.warmup_stream()
+                self.orchestrator.warm_microphone_at_startup()
             except Exception as exc:
                 print(f"[FlowPilot Warning] Audio pre-roll warmup deferred: {exc}")
 
@@ -139,6 +146,7 @@ class FlowPilotApp:
 
         # 3. Connect UI Signals
         self.bridge.state_changed.connect(self._handle_state_update)
+        self.bridge.notice.connect(self._handle_notice)
         self.bridge.state_changed.connect(self.visibility.set_state_hint)
 
         # Dashboard triggers
@@ -291,6 +299,14 @@ class FlowPilotApp:
         if state == "error":
             err = payload.get("message", "Unknown error")
             self.tray.show_notification("FlowPilot Error", err, is_error=True)
+
+    def _handle_notice(self, payload: dict):
+        """Show an engine warning without changing HUD or tray state."""
+        self.tray.show_notification(
+            payload.get("title", "FlowPilot"),
+            payload.get("message", ""),
+            is_warning=True,
+        )
 
     def _on_transforms_hotkey(self):
         try:

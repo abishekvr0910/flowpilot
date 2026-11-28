@@ -10,6 +10,8 @@ import threading
 from pathlib import Path
 from typing import Dict, Any, Optional
 
+from engine.config import get_config_dir
+
 DEFAULT_COMPANION_CONFIG: Dict[str, Any] = {
     "schema_version": 2,
     "selected_asset_id": "kitty",  # "kitty", "mascot", "edge_line", "wave_bar", or custom
@@ -31,12 +33,11 @@ class CompanionStore:
     _lock = threading.RLock()
 
     def __init__(self, storage_dir: Optional[Path] = None):
+        self._explicit_storage = storage_dir is not None
         if storage_dir is not None:
             self.storage_dir = Path(storage_dir)
-        elif os.environ.get("FLOWPILOT_CONFIG_DIR"):
-            self.storage_dir = Path(os.environ["FLOWPILOT_CONFIG_DIR"])
         else:
-            self.storage_dir = Path.home() / ".flowpilot"
+            self.storage_dir = get_config_dir()
             
         self.companion_file = self.storage_dir / "companion.json"
         self._data: Dict[str, Any] = {}
@@ -175,6 +176,10 @@ _store_instance: Optional[CompanionStore] = None
 
 def get_companion_store() -> CompanionStore:
     global _store_instance
-    if _store_instance is None:
+    target = get_config_dir()
+    if _store_instance is None or (
+        not getattr(_store_instance, "_explicit_storage", False)
+        and _store_instance.storage_dir != target
+    ):
         _store_instance = CompanionStore()
     return _store_instance

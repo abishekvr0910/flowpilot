@@ -111,6 +111,54 @@ class FactGuard:
         "kg", "g", "lbs", "dollars", "cents"
     ]
 
+    STRICT_POST_HOOK_UNITS = (
+        "ms", "sec", "secs", "second", "seconds", "min", "mins", "minute", "minutes",
+        "hr", "hrs", "hour", "hours", "day", "days", "week", "weeks", "month", "months",
+        "year", "years", "kb", "mb", "gb", "tb", "pb", "b", "byte", "bytes",
+        "bps", "kbps", "mbps", "gbps", "hz", "khz", "mhz", "ghz",
+        "px", "em", "rem", "pt", "dp", "sp", "kg", "g", "mg", "lb", "lbs", "oz",
+        "km", "m", "cm", "mm", "mi", "miles", "ft", "feet", "in", "inch", "inches",
+        "unit", "units", "item", "items", "dollar", "dollars", "cent", "cents",
+        "usd", "eur", "inr", "gbp", "jpy", "%", "percent", "pct"
+    )
+    _STRICT_VALUE_PATTERN = re.compile(
+        r"(?<![a-zA-Z0-9_])(?:[-+](?=[$¢£¥\u20a0-\u20cf]?\d))?[$¢£¥\u20a0-\u20cf]\s*\d+(?:,\d+)*(?:\.\d+)?%?"
+        r"|(?<![a-zA-Z0-9_\-])[-+]\d+(?:,\d+)*(?:\.\d+)?%?"
+        r"|\b\d+(?:,\d+)*(?:\.\d+)?%?"
+    )
+    _STRICT_UNIT_PATTERN = re.compile(
+        r"(?i)(?<![a-zA-Z0-9_])((?:[-+](?=[$¢£¥\u20a0-\u20cf]?\d))?[$¢£¥\u20a0-\u20cf]?\d+(?:,\d+)*(?:\.\d+)?)\s*("
+        + "(?:" + "|".join(re.escape(u) for u in sorted(STRICT_POST_HOOK_UNITS, key=len, reverse=True)) + ")"
+        + r"(?:/(?:s|sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours|h|d|day|days|wk|mo|yr|year))?"
+        + r")(?=$|\s|[,\.\?!;:)\]])"
+    )
+    _DEV_OPERATOR_PATTERN = re.compile(r"(?:===|!==|<=|>=|==|!=|&&|\|\||=>|->|:=|::|\?\?|[<>])")
+
+    @staticmethod
+    def _normalize_exact_number_token(tok: str) -> str:
+        """Preserves signs, currency symbols, decimals, and percent while stripping thousands commas."""
+        compact = re.sub(r"([$¢£¥\u20a0-\u20cf])\s+(?=\d)", r"\1", (tok or "").strip())
+        return re.sub(r"(?<=\d),(?=\d{3}(?:,\d{3})*(?:\.\d+)?%?$)", "", compact.lower())
+
+    @classmethod
+    def _extract_strict_values(cls, text: str) -> List[str]:
+        return [
+            cls._normalize_exact_number_token(tok)
+            for tok in cls._STRICT_VALUE_PATTERN.findall(text or "")
+        ]
+
+    @classmethod
+    def _extract_numeric_unit_pairs(cls, text: str) -> List[Tuple[str, str]]:
+        # Preserve exact unit casing so MB/s vs Mb/s is never folded together.
+        return [
+            (cls._normalize_exact_number_token(num_tok), unit_tok)
+            for num_tok, unit_tok in cls._STRICT_UNIT_PATTERN.findall(text or "")
+        ]
+
+    @classmethod
+    def _extract_dev_operators(cls, text: str) -> List[str]:
+        return cls._DEV_OPERATOR_PATTERN.findall(text or "")
+
     @classmethod
     def extract_protected_entities(
         cls,
@@ -178,6 +226,86 @@ class FactGuard:
         }
 
     @classmethod
+    def _extract_negation_signatures(cls, text: str, language: str = "") -> Tuple[int, List[Dict[str, Any]]]:
+        """Extracts canonical negation occurrences anchored to numbers, clause index, and neighbors."""
+        norm = (text or "").lower().replace("’", "'")
+        contraction_map = (
+            (r"\bcannot\b", "can not"),
+            (r"\bcan't\b", "can not"),
+            (r"\bwon't\b", "will not"),
+            (r"\bdon't\b", "do not"),
+            (r"\bdoesn't\b", "does not"),
+            (r"\bdidn't\b", "did not"),
+            (r"\bshouldn't\b", "should not"),
+            (r"\bwouldn't\b", "would not"),
+            (r"\bcouldn't\b", "could not"),
+            (r"\bisn't\b", "is not"),
+            (r"\baren't\b", "are not"),
+            (r"\bwasn't\b", "was not"),
+            (r"\bweren't\b", "were not"),
+            (r"\bhasn't\b", "has not"),
+            (r"\bhaven't\b", "have not"),
+            (r"\bhadn't\b", "had not"),
+        )
+        for pat, repl in contraction_map:
+            norm = re.sub(pat, repl, norm)
+
+        neg_candidates = list(cls.CRITICAL_NEGATIONS)
+        lang_key = (language or "").lower().split("-")[0].split("_")[0]
+        if lang_key in cls.MULTILINGUAL_NEGATIONS:
+            neg_candidates.extend(cls.MULTILINGUAL_NEGATIONS[lang_key])
+        elif not lang_key or lang_key == "auto":
+            for extra_negs in cls.MULTILINGUAL_NEGATIONS.values():
+                neg_candidates.extend(extra_negs)
+        single_neg_tokens = set()
+        for item in neg_candidates:
+            expanded = item.lower().replace("'", "")
+            if item.lower().endswith("n't") or item.lower() == "cannot":
+                single_neg_tokens.add("not")
+            else:
+                single_neg_tokens.add(expanded)
+
+        clause_chunks = re.split(r"(?:[,;!?]+(?:\s+|$)|\.(?:\s+|$)|\b(?:and|or|but|yet|so)\b)", norm)
+        tok_pat = re.compile(r"\$?\d+(?:,\d+)*(?:\.\d+)?%?|[a-z\u00C0-\u017F\u0B80-\u0BFF]+(?:_[a-z0-9]+)*")
+        clauses_tokens: List[List[Tuple[str, bool, Optional[str]]]] = []
+        all_nums: List[str] = []
+        for chunk in clause_chunks:
+            raw_toks = tok_pat.findall(chunk)
+            if not raw_toks:
+                continue
+            ctoks: List[Tuple[str, bool, Optional[str]]] = []
+            for tok in raw_toks:
+                digits = re.sub(r"[^\d]", "", tok)
+                is_num = bool(digits) and bool(re.match(r"^\$?\d", tok))
+                norm_num = digits if is_num else None
+                if is_num and norm_num is not None:
+                    all_nums.append(norm_num)
+                is_neg = (tok in single_neg_tokens) and not is_num
+                ctoks.append((norm_num if is_num and norm_num is not None else tok, is_neg, norm_num))
+            clauses_tokens.append(ctoks)
+
+        signatures: List[Dict[str, Any]] = []
+        num_idx = 0
+        for c_idx, ctoks in enumerate(clauses_tokens):
+            clause_non_neg = frozenset(t for t, is_neg, _ in ctoks if not is_neg)
+            for t_idx, (tok, is_neg, norm_num) in enumerate(ctoks):
+                if norm_num is not None:
+                    num_idx += 1
+                    continue
+                if not is_neg:
+                    continue
+                right_anchor = next((t for t, n_flag, _ in ctoks[t_idx + 1:] if not n_flag), None)
+                signatures.append({
+                    "tok": tok,
+                    "clause_idx": c_idx,
+                    "nums_before": tuple(all_nums[:num_idx]),
+                    "nums_after": tuple(all_nums[num_idx:]),
+                    "right_anchor": right_anchor,
+                    "clause_words": clause_non_neg,
+                })
+        return len(clauses_tokens), signatures
+
+    @classmethod
     def validate_and_guard(
         cls,
         raw_text: str,
@@ -185,7 +313,8 @@ class FactGuard:
         retracted_nums: Optional[List[str]] = None,
         retracted_negations: Optional[List[str]] = None,
         custom_terms: Optional[List[str]] = None,
-        language: str = ""
+        language: str = "",
+        strict_post_hook: bool = False,
     ) -> Tuple[str, bool, List[str]]:
         """
         Validates fact preservation across negations, numbers, decimals, units,
@@ -203,18 +332,22 @@ class FactGuard:
 
         # 1. Verify Negations
         not_pat = r"(?:^|(?<!\w))not(?:$|(?![\w\u0B80-\u0BFF]))"
-        raw_not_count = len(re.findall(not_pat, raw_text.lower()))
-        pol_not_count = len(re.findall(not_pat, polished_text.lower()))
+        raw_lower = raw_text.lower().replace("’", "'")
+        pol_lower = polished_text.lower().replace("’", "'")
+        raw_not_count = len(re.findall(not_pat, raw_lower))
+        pol_not_count = len(re.findall(not_pat, pol_lower))
         converted_neq = min(
             safe_retracted_negs.count("not equals->!="),
             max(0, polished_text.count("!=") - raw_text.count("!=")),
         )
+        not_contraction_pat = r"\b(?:cannot|can't|won't|don't|doesn't|didn't|shouldn't|wouldn't|couldn't|isn't|aren't|wasn't|weren't|hasn't|haven't|hadn't)\b"
+        added_neg_contractions = max(0, len(re.findall(not_contraction_pat, pol_lower)) - len(re.findall(not_contraction_pat, raw_lower)))
 
         for neg in raw_entities["negations"]:
             if neg in safe_retracted_negs:
                 continue
-            if neg == "not" and converted_neq > 0:
-                required_not = max(0, raw_not_count - converted_neq)
+            if neg == "not" and (converted_neq > 0 or added_neg_contractions > 0):
+                required_not = max(0, raw_not_count - converted_neq - added_neg_contractions)
                 if pol_not_count >= required_not:
                     continue
                 warnings.append(
@@ -296,6 +429,53 @@ class FactGuard:
             if term.lower() not in polished_text.lower():
                 warnings.append(f"FactGuard Warning: User dictionary term '{term}' was dropped.")
                 is_safe = False
+
+        # 7. Strict post-hook invariants (exact value formatting, signs, currencies,
+        # case-sensitive coupled units, dev operators, ordered sequence, and moved negations)
+        if strict_post_hook and is_safe:
+            raw_exact_nums = cls._extract_strict_values(raw_text)
+            pol_exact_nums = cls._extract_strict_values(polished_text)
+            raw_num_units = cls._extract_numeric_unit_pairs(raw_text)
+            pol_num_units = cls._extract_numeric_unit_pairs(polished_text)
+            raw_ops = cls._extract_dev_operators(raw_text)
+            pol_ops = cls._extract_dev_operators(polished_text)
+            if pol_exact_nums != raw_exact_nums:
+                warnings.append(
+                    f"FactGuard Warning: Hook altered numeric sequence or formatting ({raw_exact_nums} -> {pol_exact_nums})."
+                )
+                is_safe = False
+            elif pol_num_units != raw_num_units:
+                warnings.append(
+                    f"FactGuard Warning: Hook altered numeric unit pairing ({raw_num_units} -> {pol_num_units})."
+                )
+                is_safe = False
+            elif pol_ops != raw_ops:
+                warnings.append(
+                    f"FactGuard Warning: Hook altered developer operators ({raw_ops} -> {pol_ops})."
+                )
+                is_safe = False
+            else:
+                raw_clauses, raw_sigs = cls._extract_negation_signatures(raw_text, language=language)
+                pol_clauses, pol_sigs = cls._extract_negation_signatures(polished_text, language=language)
+                if len(raw_sigs) != len(pol_sigs):
+                    warnings.append(
+                        f"FactGuard Warning: Hook altered negation count ({len(raw_sigs)} -> {len(pol_sigs)})."
+                    )
+                    is_safe = False
+                else:
+                    same_clause_count = (raw_clauses == pol_clauses)
+                    for r_sig, p_sig in zip(raw_sigs, pol_sigs):
+                        if (
+                            r_sig["tok"] != p_sig["tok"]
+                            or r_sig["nums_before"] != p_sig["nums_before"]
+                            or r_sig["nums_after"] != p_sig["nums_after"]
+                            or (r_sig["right_anchor"] is not None and r_sig["right_anchor"] != p_sig["right_anchor"])
+                            or (same_clause_count and r_sig["clause_idx"] != p_sig["clause_idx"])
+                            or (r_sig["clause_words"] and p_sig["clause_words"] and not (r_sig["clause_words"] & p_sig["clause_words"]))
+                        ):
+                            warnings.append("FactGuard Warning: Hook moved or altered negation clause binding.")
+                            is_safe = False
+                            break
 
         if not is_safe:
             # Fallback to raw text with basic cleanup to guarantee factual safety
@@ -402,7 +582,11 @@ class WritingIntelligence:
             retracted_negs.extend(cmd_retracted_negs)
 
         # 4. Remove speech fillers and stutters (language-aware, preserving structural newlines)
-        de_fillered, had_fillers = self._remove_fillers_and_stutters(text, language=effective_lang)
+        de_fillered, had_fillers = self._remove_fillers_and_stutters(
+            text,
+            language=effective_lang,
+            preserve_triple_equals=(style in ("developer", "technical", "terminal")),
+        )
         if had_fillers:
             changes.append("Removed filler words & stutters")
             text = de_fillered
@@ -642,7 +826,12 @@ class WritingIntelligence:
             return text.strip(), changes, cmd_retracted_nums, cmd_retracted_negs
         return text.strip(), changes
 
-    def _remove_fillers_and_stutters(self, text: str, language: str = "en") -> Tuple[str, bool]:
+    def _remove_fillers_and_stutters(
+        self,
+        text: str,
+        language: str = "en",
+        preserve_triple_equals: bool = False,
+    ) -> Tuple[str, bool]:
         original = text
         lang_prefix = (language or "en").lower().split("-")[0].split("_")[0]
 
@@ -667,6 +856,16 @@ class WritingIntelligence:
         if lang_prefix in ("en", "auto"):
             text = re.sub(r"(?i)(?<=\w)\s*,?\s*like,\s*(?=\w)", " ", text)
             text = re.sub(r"(?i)\b(you know|I mean)\b[,]?\s*", "", text)
+
+        # Preserve spoken "equals equals equals" in code styles so stutter/loop cleanup
+        # doesn't strip it before operator formatting converts it into '==='.
+        triple_eq_sentinel: Optional[str] = None
+        if preserve_triple_equals and re.search(r"(?i)\bequals\s+equals\s+equals\b", text):
+            candidate = "__FP_TRIPLE_EQUALS__"
+            while candidate in text:
+                candidate = f"_{candidate}_"
+            triple_eq_sentinel = candidate
+            text = re.sub(r"(?i)\bequals\s+equals\s+equals\b", triple_eq_sentinel, text)
 
         # 3. Remove stuttered duplicate words
         # In French, 'nous nous' and 'vous vous' are reflexive verbs ('nous nous sommes')
@@ -693,6 +892,9 @@ class WritingIntelligence:
         loop_pattern = r"(?u)(?:^|\s)(\S+)(?:\s+\1){2,}(?=\s|$)"
         text = re.sub(loop_pattern, r" \1", text)
 
+        if triple_eq_sentinel is not None:
+            text = text.replace(triple_eq_sentinel, "equals equals equals")
+
         text = re.sub(r"[^\S\r\n]+", " ", text).strip()
         return text, (text != original)
 
@@ -714,18 +916,22 @@ class WritingIntelligence:
             text
         )
 
-        # URLs: "https colon slash slash X dot com slash path"
+        # URLs: "https colon slash slash X dot com slash path" (including Whisper's "https.colon")
         def url_repl(m):
             proto = m.group(1).lower()
-            domain = m.group(2).replace(" dot ", ".").replace(" ", "")
+            domain = re.sub(r"(?i)\s+dot\s+", ".", m.group(2)).replace(" ", "").lower()
             path = m.group(3) if m.group(3) else ""
-            clean_path = ("/" + path.replace(" slash ", "/").replace(" ", "-")) if path else ""
-            res = f"{proto}://{domain}{clean_path}".lower()
+            if path:
+                slash_norm = re.sub(r"(?i)\s+slash\s+", "/", path.strip())
+                clean_path = "/" + re.sub(r"\s+", "-", slash_norm)
+            else:
+                clean_path = ""
+            res = f"{proto}://{domain}{clean_path}"
             changes.append(f"Formatted URL: {res}")
             return res
 
         text = re.sub(
-            r"(?i)\b(https?)\s+colon\s+slash\s+slash\s+([a-zA-Z0-9\-\.]+(?:\s+dot\s+[a-zA-Z0-9\-\.]+)*)(?:\s+slash\s+([a-zA-Z0-9\-\s]+))?",
+            r"(?i)\b(https?)(?:\s*[\.,:]\s*|\s+)colon\s+slash\s+slash\s+([a-zA-Z0-9\-\.]+(?:\s+dot\s+[a-zA-Z0-9\-\.]+)*)(?:\s+slash\s+([a-zA-Z0-9\-\s]+))?",
             url_repl,
             text
         )
@@ -811,7 +1017,7 @@ class WritingIntelligence:
 
         # Ordered from longer/specific phrases to shorter forms
         operator_rules = [
-            (r"\b(?:triple equals?|strict equals?)\b", " === ", False, "triple equals (===)"),
+            (r"\b(?:triple equals?|strict equals?|equals\s+equals\s+equals)\b", " === ", False, "triple equals (===)"),
             (r"\b(?:bang equals?|exclamation equals?)\b", " != ", False, "not-equals (!=)"),
             (r"\bnot equals\b", " != ", True, "not-equals (!=)"),
             (r"\b(?:walrus operator|colon equals?)\b", " := ", False, "walrus operator (:=)"),
@@ -886,23 +1092,32 @@ class WritingIntelligence:
         return text, changes
 
     def _canonicalize_tech_terms(self, text: str, style: str = "professional") -> str:
-        # Spoken executable files and extensions (e.g. "EXC file", "dot exe")
-        text = re.sub(r"(?i)\b(?:exc|e\s*x\s*c|exe)\s+file(s?)\b", r".exe file\1", text)
-        text = re.sub(
-            r"(?i)\bdot\s+(exe|py|json|yaml|yml|md|txt|csv|ts|js|html|css|rs|go|cpp|c|h|sh|bat|ps1|zip|tar|gz)\b",
-            lambda m: f".{m.group(1).lower()}",
-            text
-        )
+        def _canon_prose_segment(seg: str) -> str:
+            # Spoken executable files and extensions (e.g. "EXC file", "dot exe")
+            seg = re.sub(r"(?i)\b(?:exc|e\s*x\s*c|exe)\s+file(s?)\b", r".exe file\1", seg)
+            seg = re.sub(
+                r"(?i)\bdot\s+(exe|py|json|yaml|yml|md|txt|csv|ts|js|html|css|rs|go|cpp|c|h|sh|bat|ps1|zip|tar|gz)\b",
+                lambda m: f".{m.group(1).lower()}",
+                seg,
+            )
 
-        for lower_term, canonical in TECH_GLOSSARY.items():
-            if style == "terminal" and lower_term in ("git", "docker", "python", "sql", "html", "css"):
-                continue
-            pattern = rf"(?i)(?<![\.\/])\b{re.escape(lower_term)}\b"
-            text = re.sub(pattern, canonical, text)
+            for lower_term, canonical in TECH_GLOSSARY.items():
+                if style == "terminal" and lower_term in ("git", "docker", "python", "sql", "html", "css"):
+                    continue
+                pattern = rf"(?i)(?<![\.\/])\b{re.escape(lower_term)}\b"
+                seg = re.sub(pattern, canonical, seg)
+            return seg
 
-        # Preserve lowercased URLs
-        text = re.sub(r"(?i)\b(https?://[^\s]+)", lambda m: m.group(1).lower(), text)
-        return text
+        # Apply tech-term casing only outside URLs; inside URLs lowercase only scheme + host
+        # so path/query casing (e.g. /Api/V1) is preserved.
+        parts = re.split(r"(?i)(https?://[^\s]+)", text)
+        out_parts: List[str] = []
+        for idx, part in enumerate(parts):
+            if idx % 2 == 1:
+                out_parts.append(re.sub(r"(?i)^(https?://[^/?#]+)", lambda m: m.group(1).lower(), part))
+            else:
+                out_parts.append(_canon_prose_segment(part))
+        return "".join(out_parts)
 
     def _apply_context_vocabulary(self, text: str, context_vocabulary: List[str]) -> Tuple[str, List[str]]:
         """Restores exact identifier casing and spoken multi-word CamelCase symbols harvested from the active window."""

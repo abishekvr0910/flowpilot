@@ -243,6 +243,11 @@ def test_developer_spoken_operators_and_factguard():
         ("snake case user count colon equals 10", "user_count := 10"),
         ("std double colon vector", "std::vector"),
         ("a triple equals 42", "A === 42"),
+        ("a equals equals equals 42", "A === 42"),
+        ("if status equals equals equals 200 logical and ready logical or fallback", "If status === 200 && ready || fallback"),
+        ("open https.colon slash slash example.com slash v1.", "Open https://example.com/v1."),
+        ("open https colon slash slash example.com slash Api slash V1.", "Open https://example.com/Api/V1."),
+        ("open https.colon slash slash example.com slash Api slash V1.", "Open https://example.com/Api/V1."),
         ("status not equals 200", "Status != 200"),
         ("token bang equals 0", "Token != 0"),
         ("value double question mark fallback", "Value ?? fallback"),
@@ -286,9 +291,25 @@ def test_developer_spoken_operators_and_factguard():
     res_nav = wi.polish("press the right arrow key", mode="polished", style="developer")
     assert res_nav["text"] == "Press the right arrow key", res_nav
 
+    # Strict post-hook FactGuard must veto moved negations & swapped numbers with identical counts
+    for bad_hook_out in (
+        "Order 999 units, 50.",
+        "Order 50 units, not 15.",
+        "Do not order 15 units, 50.",
+    ):
+        g_hook, ok_hook, _ = FactGuard.validate_and_guard(
+            "Order 15 units, not 50.",
+            bad_hook_out,
+            strict_post_hook=True,
+        )
+        assert not ok_hook and g_hook == "Order 15 units, not 50.", (bad_hook_out, g_hook, ok_hook)
+
     # Non-developer styles must NOT rewrite natural English prose into code operators
     res_prof = wi.polish("turn right arrow keys off and logical and check", mode="polished", style="professional")
     assert "->" not in res_prof["text"] and "&&" not in res_prof["text"], res_prof
+    # Ordinary duplicate 'equals' stutters in prose must still collapse
+    res_prose_eq = wi.polish("that equals equals ten", mode="polished", style="professional")
+    assert res_prose_eq["text"] == "That equals ten.", res_prose_eq
 
     print("[RESULT] Spoken Developer Operators & FactGuard PASSED 100%.")
 

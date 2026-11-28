@@ -93,6 +93,13 @@ class AudioRecorder:
         self._recording_started_at: float = 0.0
         self._stream_cleanup_failed: bool = False
         self._stop_event = threading.Event()
+        # Readiness: a stream counts as capturing only after its own callback delivered frames.
+        # Each opened stream gets a generation; detaching a stream retires its generation so
+        # late callbacks from it are dropped. Guarded by _callback_lock, which is never held
+        # while calling out (level callback) so it cannot deadlock with the recorder lock.
+        self._callback_lock = threading.Lock()
+        self._stream_generation: int = 0
+        self._flowing_generation: int = -1
 
     def get_state(self) -> dict:
         """Returns the current state dictionary of the audio recorder."""
@@ -103,7 +110,11 @@ class AudioRecorder:
             "sample_rate": self.sample_rate
         }
 
-    def _audio_callback(self, indata, frames, time_info, status):
+    def _ingest_frames(self, indata, frames, status) -> Optional[float]:
+        """Record one callback buffer; return the level to report, or None.
+
+        Touches only recorder state, so callers may hold _callback_lock around it.
+        """
         try:
             self._last_callback_at = time.monotonic()
             if status:
@@ -122,24 +133,35 @@ class AudioRecorder:
                     max_chunks = max(1, int(round(self.capture_sample_rate * effective_window / frames)))
                     while len(self._preroll_buffer) > max_chunks:
                         self._preroll_buffer.popleft()
-                return
+                return None
 
             # Hold to mute keeps the same healthy stream and session alive, but
             # deliberately excludes the muted interval from the final audio.
             # We still report a zero level so the UI reflects the muted state,
             # and we keep _last_callback_at fresh for disconnect detection.
             if self.is_muted:
-                if self.level_callback:
-                    self.level_callback(0.0)
-                return
+                return 0.0
 
             self.audio_frames.append(indata.copy())
-            if self.level_callback:
-                rms = np.sqrt(np.mean(indata**2))
-                level = min(1.0, float(rms * 10.0))
-                self.level_callback(level)
+            rms = np.sqrt(np.mean(indata**2))
+            return min(1.0, float(rms * 10.0))
         except Exception as exc:
             self._capture_error = f"Microphone capture callback failed ({type(exc).__name__}). Reconnect it and retry."
+            return None
+
+    def _report_level(self, level: Optional[float]) -> None:
+        if level is None or not self.level_callback:
+            return
+        try:
+            self.level_callback(level)
+        except Exception as exc:
+            self._capture_error = f"Microphone capture callback failed ({type(exc).__name__}). Reconnect it and retry."
+
+    def _audio_callback(self, indata, frames, time_info, status):
+        """Unbound callback (virtual inputs and tests); stream callbacks add a generation check."""
+        with self._callback_lock:
+            level = self._ingest_frames(indata, frames, status)
+        self._report_level(level)
 
     def capture_health_error(self) -> Optional[str]:
         """Read callback health without taking the recorder lock or calling the driver."""
@@ -155,6 +177,12 @@ class AudioRecorder:
         if last_seen and time.monotonic() - last_seen > self.CAPTURE_STALL_SECONDS:
             return "Microphone stopped delivering audio. Reconnect it and retry."
         return None
+
+    def opening_error(self) -> Optional[str]:
+        """Error the current stream reported while opening (status flag or callback failure)."""
+        if self._stream_cleanup_failed:
+            return self.capture_health_error()
+        return self._capture_error
 
     def has_healthy_hot_stream(self) -> bool:
         """Return True only if an open pre-roll stream is active and not stalled."""
@@ -209,12 +237,97 @@ class AudioRecorder:
             return False
         return True
 
+    def _stream_callback_for_new_stream(self):
+        """Callback bound to one stream generation.
+
+        A callback from a closed or replaced stream is dropped before it can change
+        readiness, stall detection, capture errors or the audio buffers.
+        """
+        with self._callback_lock:
+            self._stream_generation += 1
+            generation = self._stream_generation
+
+        def callback(indata, frames, time_info, status):
+            with self._callback_lock:
+                if generation != self._stream_generation:
+                    return
+                if frames > 0:
+                    self._flowing_generation = generation
+                level = self._ingest_frames(indata, frames, status)
+            self._report_level(level)
+        return callback
+
+    def _detach_stream(self):
+        """Take the current stream out of service; its late callbacks are ignored from now on."""
+        with self._callback_lock:
+            stream = self.stream
+            self.stream = None
+            self._stream_generation += 1
+        return stream
+
+    def is_audio_flowing(self) -> bool:
+        """True only when the current stream has delivered audio frames without a capture error."""
+        stream = self.stream
+        return (stream is not None and bool(getattr(stream, "active", False))
+                and self._flowing_generation == self._stream_generation
+                and not self._capture_error)
+
+    def wait_for_audio(self, timeout: float, should_abort: Optional[Callable[[], bool]] = None) -> bool:
+        """Wait until the current stream delivers frames; False on timeout, abort or capture error."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            if self.is_audio_flowing():
+                return True
+            if self._capture_error or self._stream_cleanup_failed:
+                return False
+            if should_abort is not None and should_abort():
+                return False
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.005)
+
+    def _open_stream_negotiated(self):
+        """Open the device at the target format, falling back to its native format.
+
+        Used by both standby warmup and recording so a 48 kHz-only endpoint behaves
+        the same in both. Sets capture_sample_rate to the rate actually opened.
+        """
+        self.capture_sample_rate = self.sample_rate
+        try:
+            return self._open_stream_bounded(self.sample_rate)
+        except Exception as first_error:
+            if self._stream_cleanup_failed:
+                raise
+            try:
+                dev_info = sd.query_devices(self.device, "input")
+                native_sr = int(dev_info.get("default_samplerate", 44100))
+                max_ch = int(dev_info.get("max_input_channels", self.channels) or self.channels)
+            except Exception:
+                raise first_error
+            candidates = []
+            if native_sr > 0 and native_sr != self.sample_rate:
+                candidates.append((native_sr, self.channels))
+            if max_ch > self.channels:
+                candidates.append((native_sr if native_sr > 0 else self.sample_rate, min(2, max_ch)))
+            for cand_sr, cand_ch in candidates:
+                try:
+                    print(f"[Audio] Target format ({self.sample_rate}Hz, {self.channels}ch) rejected. "
+                          f"Falling back to native ({cand_sr}Hz, {cand_ch}ch) with dynamic resampling.")
+                    self.capture_sample_rate = cand_sr
+                    return self._open_stream_bounded(cand_sr, channels=cand_ch)
+                except Exception:
+                    if self._stream_cleanup_failed:
+                        break
+            self.capture_sample_rate = self.sample_rate
+            raise first_error
+
     def _open_stream_bounded(self, sample_rate: int, channels: Optional[int] = None):
         """Open PortAudio outside the recorder lock's thread with a hard deadline."""
         finished = threading.Event()
         result_lock = threading.Lock()
         result = {"stream": None, "error": None, "cancelled": False}
         stream_channels = self.channels if channels is None else channels
+        stream_callback = self._stream_callback_for_new_stream()
 
         def open_stream():
             com_initialized = False
@@ -229,7 +342,7 @@ class AudioRecorder:
             try:
                 stream = sd.InputStream(
                     samplerate=sample_rate, channels=stream_channels, dtype="float32",
-                    device=self.device, callback=self._audio_callback,
+                    device=self.device, callback=stream_callback,
                 )
                 stream.start()
             except Exception as exc:
@@ -277,12 +390,11 @@ class AudioRecorder:
         if self.stream and getattr(self.stream, "active", False):
             return
         try:
-            self.capture_sample_rate = self.sample_rate
-            self.stream = self._open_stream_bounded(self.sample_rate)
-            print(f"[Audio] Pre-roll stream warmed up and monitoring on device {self.device}.")
+            self.stream = self._open_stream_negotiated()
+            print(f"[Audio] Pre-roll stream warmed up and monitoring on device {self.device} "
+                  f"({self.capture_sample_rate}Hz).")
         except Exception as exc:
-            failed_stream = self.stream
-            self.stream = None
+            failed_stream = self._detach_stream()
             if failed_stream:
                 self._release_stream_bounded(failed_stream)
             logger.warning("Microphone warmup deferred: %s", exc)
@@ -356,8 +468,7 @@ class AudioRecorder:
 
             # 2. Otherwise start a new stream
             if self.stream:
-                stale_stream = self.stream
-                self.stream = None
+                stale_stream = self._detach_stream()
                 if not self._release_stream_bounded(stale_stream):
                     raise RuntimeError(self.capture_health_error())
 
@@ -367,61 +478,22 @@ class AudioRecorder:
             else:
                 self.audio_frames = []
             self.last_audio_array = None
-            self.capture_sample_rate = self.sample_rate
             self.is_recording = True
 
             try:
-                # First attempt: Target sample rate (16000Hz)
-                self.stream = self._open_stream_bounded(self.sample_rate)
+                # Target format first (16 kHz), then the device's native format.
+                self.stream = self._open_stream_negotiated()
                 self._recording_started_at = time.monotonic()
-                print("[Audio] Recording started...")
+                print(f"[Audio] Recording started ({self.capture_sample_rate}Hz)...")
             except Exception as e:
+                self.is_recording = False
                 if self._stream_cleanup_failed:
-                    self.is_recording = False
                     raise RuntimeError(self.capture_health_error()) from e
-                failed_stream = self.stream
-                self.stream = None
+                failed_stream = self._detach_stream()
                 if failed_stream and not self._release_stream_bounded(failed_stream):
-                    self.is_recording = False
                     raise RuntimeError(self.capture_health_error()) from e
-                # Fallback attempt: If hardware requires 44.1kHz/48kHz or stereo WASAPI mix format, query native format
-                fallback_success = False
-                try:
-                    dev_info = sd.query_devices(self.device, "input")
-                    native_sr = int(dev_info.get("default_samplerate", 44100))
-                    max_ch = int(dev_info.get("max_input_channels", self.channels) or self.channels)
-                    candidate_formats = []
-                    if native_sr > 0 and native_sr != self.sample_rate:
-                        candidate_formats.append((native_sr, self.channels))
-                    if max_ch > self.channels:
-                        candidate_formats.append((native_sr if native_sr > 0 else self.sample_rate, min(2, max_ch)))
-                    for cand_sr, cand_ch in candidate_formats:
-                        try:
-                            print(f"[Audio] Target format ({self.sample_rate}Hz, {self.channels}ch) rejected. Falling back to native ({cand_sr}Hz, {cand_ch}ch) with dynamic resampling.")
-                            self.capture_sample_rate = cand_sr
-                            self.stream = self._open_stream_bounded(cand_sr, channels=cand_ch)
-                            self._recording_started_at = time.monotonic()
-                            fallback_success = True
-                            print("[Audio] Recording started with native hardware format fallback.")
-                            break
-                        except Exception:
-                            if self._stream_cleanup_failed:
-                                break
-                except Exception:
-                    pass
-
-                if not fallback_success:
-                    if self._stream_cleanup_failed:
-                        self.is_recording = False
-                        raise RuntimeError(self.capture_health_error()) from e
-                    failed_stream = self.stream
-                    self.stream = None
-                    if failed_stream and not self._release_stream_bounded(failed_stream):
-                        self.is_recording = False
-                        raise RuntimeError(self.capture_health_error()) from e
-                    self.is_recording = False
-                    print(f"[Audio Error] Failed to start stream: {e}")
-                    raise e
+                print(f"[Audio Error] Failed to start stream: {e}")
+                raise e
 
     def stop_recording(self, keep_stream_alive: bool = True, post_roll_ms: float = 0.0) -> Optional[bytes]:
         if post_roll_ms > 0 and self.is_recording and not self._stream_cleanup_failed:
@@ -435,8 +507,7 @@ class AudioRecorder:
                 self.is_recording = False
                 self.is_muted = False
                 if (not keep_stream_alive or health_error) and self.stream:
-                    old_stream = self.stream
-                    self.stream = None
+                    old_stream = self._detach_stream()
                     if not self._release_stream_bounded(old_stream):
                         health_error = self.capture_health_error()
                 if health_error:
@@ -503,8 +574,7 @@ class AudioRecorder:
             was_recording = self.is_recording
             existing_frames = list(self.audio_frames) if was_recording else []
             if self.stream:
-                old_stream = self.stream
-                self.stream = None
+                old_stream = self._detach_stream()
                 if not self._release_stream_bounded(old_stream):
                     raise RuntimeError(self.capture_health_error())
             self._preroll_buffer.clear()
@@ -536,8 +606,7 @@ class AudioRecorder:
         with self._lock:
             if self.is_recording or self.stream is None:
                 return False
-            old_stream = self.stream
-            self.stream = None
+            old_stream = self._detach_stream()
             self._last_callback_at = 0.0
             self._preroll_buffer.clear()
             return self._release_stream_bounded(old_stream)
@@ -553,8 +622,7 @@ class AudioRecorder:
             self._last_callback_at = 0.0
             self._capture_error = None
             if self.stream:
-                old_stream = self.stream
-                self.stream = None
+                old_stream = self._detach_stream()
                 self._release_stream_bounded(old_stream)
             self._preroll_buffer.clear()
 

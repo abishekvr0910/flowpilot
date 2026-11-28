@@ -6,10 +6,13 @@ Supports two distinct modes:
 - Polished Mode: Self-corrections, filler removal, list formatting, and style adaptation.
 """
 
+import logging
 import os
 from typing import Dict, Any, List, Optional
-from engine.writing_intelligence import WritingIntelligence
+from engine.writing_intelligence import WritingIntelligence, FactGuard
 from engine.window_inspector import WindowInspector
+
+logger = logging.getLogger("FlowPilot.ContextProcessor")
 
 class ProfileResolver:
     """
@@ -189,7 +192,12 @@ class ContextProcessor:
                 following_text=following_text,
                 context_vocabulary=effective_ctx_vocab,
             )
-            return res["text"]
+            verbatim_text = res["text"]
+            if self.personalization:
+                expanded, _ = self.personalization.expand_snippets(verbatim_text)
+                if expanded:
+                    verbatim_text = expanded
+            return verbatim_text
 
         # 2. Apply Local Deterministic Polishing (Self-corrections, fillers, stutters, lists, tech terms, FactGuard)
         local_result = self.local_engine.polish(
@@ -209,26 +217,42 @@ class ContextProcessor:
             if expanded:
                 polished_text = expanded
 
-        # 4. Apply User Scriptable Transforms (~/.flowpilot/transforms.py)
-        try:
-            from engine.user_transforms import UserTransformManager
-            transformed, _ = UserTransformManager.get_instance().apply_transforms(
-                polished_text,
-                context={
-                    "window": active_window,
-                    "style": style,
-                    "language": lang_str,
-                    "preceding_text": preceding_text,
-                    "following_text": following_text,
-                },
-            )
-            if transformed:
-                polished_text = transformed
-        except Exception:
-            pass
+        # 4. Apply User Scriptable Transforms (~/.flowpilot/transforms.py) only when explicitly opted in.
+        # Option A: execution stays disabled by default on both new and upgraded profiles.
+        if self.config.get("user_transforms_enabled", False) is True:
+            pre_hook_text = polished_text
+            try:
+                from engine.user_transforms import UserTransformManager
+                timeout_sec = float(self.config.get("user_transform_timeout_sec", 3.0))
+                transformed, _ = UserTransformManager.get_instance().apply_transforms(
+                    pre_hook_text,
+                    context={
+                        "window": active_window,
+                        "style": style,
+                        "language": lang_str,
+                        "preceding_text": preceding_text,
+                        "following_text": following_text,
+                    },
+                    timeout_sec=timeout_sec,
+                )
+                if isinstance(transformed, str) and transformed.strip() and transformed != pre_hook_text:
+                    # 5. Deterministic Post-Hook FactGuard Semantic Verification & Zero Cloud Egress
+                    guarded_text, is_fact_safe, fact_warnings = FactGuard.validate_and_guard(
+                        pre_hook_text,
+                        transformed,
+                        language=lang_str,
+                        strict_post_hook=True,
+                    )
+                    if is_fact_safe:
+                        polished_text = guarded_text
+                    else:
+                        logger.warning(
+                            "Post-hook FactGuard vetoed user transform output (%s); restoring pre-hook text.",
+                            "; ".join(fact_warnings),
+                        )
+                        polished_text = pre_hook_text
+            except Exception as exc:
+                logger.warning("UserTransformManager failed (%s); restoring pre-hook text.", exc)
+                polished_text = pre_hook_text
 
-        # 5. Deterministic FactGuard Semantic Verification & Zero Cloud Egress
-        # Remote cloud LLM dispatch is permanently disabled to guarantee zero network egress.
-        # All formatting and polishing runs 100% locally with guaranteed preservation
-        # of numbers, dates, negations, and technical entities.
         return polished_text
