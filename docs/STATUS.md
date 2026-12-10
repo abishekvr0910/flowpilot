@@ -1,5 +1,66 @@
 # FlowPilot current status and agent handoff
 
+## Delta Update (Verified 2026-12-10)
+
+- **Everything is committed now.** `feat/v323-runtime-fixes-and-release` advanced from `a19280f`
+  to 11 grouped commits (`65ca828`..`f0138f6`) plus one docs commit. Commits: signing guards, resumable
+  downloads, clipboard read receipt, developer dictation, Settings/Web Companion/API,
+  HUD toast metrics, STT trailing-word fix, paired benchmark runner, theme overlay
+  phases 0–1 (`4a02560`), Corner Cat WIP (`f0138f6`). None of this is pushed, and PR #20 head is
+  still `2f5872a`.
+- **Theme overlay provenance.** An OpenCode session built phases 0–1 on 2026-12-09.
+  `4a02560` uses `ui/theme_overlay.py` exactly as that session's snapshot had it at the end
+  of phase 1. In its own worktree, theme packs, theme overlay, desktop app, and network
+  egress all passed (4/4). Phase 2 was approved, but the session reached its provider's
+  free-usage limit at 23:02:46. `f0138f6` keeps the unfinished Corner Cat painter and perch
+  mode: not registered in `BUILTIN_CHARACTERS`, no pack, not wired into `desktop_app`, no
+  perch tests.
+- **`dist\` predates this work.** The `E05B02C7…` bundle (2026-11-30) and its 79/79
+  interactive gate don't include the 2026-12-04 STT/Settings/HUD changes or the theme
+  overlay. A rebuild plus `--require-all` is needed before any release claim covers them.
+- **`scratch/accuracy-dec04/` doesn't measure 3.2.3.** Its reports name FlowPilot `3.1.1.0`, an installed older build.
+  `base` delivered 2/10 (96% WER), so treat that run as broken. Don't cite either run for 3.2.3.
+
+## Delta Update (Verified 2026-12-09)
+
+- **Shareable theme overlay, Phase 0–1 shipped.** New `engine/speech_events.py` (frozen
+  `SpeechEvent` + `final_event_from_state`), `engine/theme_loader.py` (bundled
+  `<repo>/themes` + `~/.flowpilot/themes`, installed-overrides-bundled, data-only packs),
+  `ui/theme_renderer.py` (bounded word-by-word reveal), `ui/theme_overlay.py` (separate
+  `WS_EX_NOACTIVATE` caption window), tray `✨ Word Theme` menu, and `overlay_theme`
+  config default `"none"` (opt-in). Ships `themes/verdant-arcana` (original Verdigris
+  character) and `themes/_template`. Dictation path untouched: the overlay only replays
+  text the engine already delivered.
+- **Live Windows evidence** ([`docs/testing/theme-overlay-evidence`](testing/theme-overlay-evidence/README.md),
+  run `20261209-222330`): 8/8 checks observed with a real Notepad target — plain insertion
+  `CONFIRMED_INSERTED` before any theme; the delivered utterance revealed 0→2→4→6→9 words
+  between 47 ms and 532 ms (766 ms frame complete, 1200 ms upper bound); foreground window
+  never left Notepad across 79 samples; overlay is a distinct HWND that never became
+  foreground; a malformed pack was skipped while Verdant Arcana kept rendering; a pack
+  dropped into the user themes folder was discovered and rendered without restart.
+- **Suites:** `tests/test_theme_packs.py` (17) and `tests/test_theme_overlay.py` (13)
+  added to `tests/run_all_tests.py`. Full audit: `81 total, 81 passed, 0 skipped,
+  0 failed` (323.67 s). After the final renderer pass (graded bloom, Verdigris
+  geometry) and the tray action-rebuild fix, the two theme suites,
+  `tests/test_desktop_app.py`, and `tests/test_network_egress.py` were re-run and
+  passed; the remaining suites do not import these modules. One precedence bug
+  (installed did not override bundled) and one empty-text completion bug were caught
+  by the new suites and fixed.
+- **Known caveat, unrelated to this feature:** quitting `FlowPilotApp` before
+  `app.exec()` faults at process exit in this environment (access violation, reproduced
+  on unmodified `desktop_app.py` from HEAD); the in-loop quit path used by
+  `tests/test_desktop_app.py` exits 0. `scripts/verify_theme_overlay_live.py` therefore
+  tears down from inside the event loop.
+
+## Delta Update (Verified 2026-12-01)
+
+- **Git & worktrees:** Local branch `feat/v323-runtime-fixes-and-release` (`3.2.3`) sits at `a19280f` (2026-11-28, 1 commit ahead of PR #20 `2f5872a` over `master` `4785a88`), plus uncommitted release-readiness upgrades: paired head-to-head benchmark (`benchmarks/run_paired_head_to_head.py`, `benchmarks/delivery_observer.py`, `tests/test_paired_head_to_head.py`), merged packaging signing guards (`52fa53d` in `scripts/package_windows_release.py` and `scripts/package_installer.py`), resumable HTTP `Range` downloads (`engine/model_downloader.py`), delayed-render clipboard read-receipt restore with `_safe_clipboard_copy_is_default()` mock-seam guard (`engine/clipboard_snapshot.py`, `engine/text_injector.py`, `tests/test_clipboard_restore.py`), single-runner mutex guard in `scripts/run_final_desktop_gate_and_benchmark.ps1`, Settings/Web Companion/API alignment (`ui/settings_dialog.py`, `ui/index.html`, `ui/app.js`, `engine/server.py`), and Developer dictation intelligence (`pascal case`, `dash dash` flags, and active-window `snake_case`/`UPPER_SNAKE_CASE` symbol restoration in `engine/writing_intelligence.py`). Active worktrees live at `scratch/phase3-worktree` (`fix/packaging-signing-traps`, `52fa53d`) and `scratch/trilingual-150-worktree` (`feat/trilingual-150-suite`, `a6f5cb4`).
+- **Rebuilt v3.2.3 artifacts (2026-11-30, unsigned):** Rebuilt `dist/FlowPilot/FlowPilot.exe` (`E05B02C7…`, `15.87 MB`), `dist/FlowPilot-v3.2.3-windows-x64.zip` (`1D7E60AE…`, `550` members, `94` notices, CRC passed), and `dist/FlowPilot-Setup-v3.2.3.exe` (`2DA8A8C5…`, `220.90 MB`) from the updated `3.2.3` tree (prior builds archived in `scratch/archive_20261130_pre_clipboard_seam_fix/`, `scratch/archive_20261130_pre_upgrade/`, and `scratch/archive_1bd9337/`). See [artifact manifest](release/RELEASE_ARTIFACT_MANIFEST.md).
+- **Verification on rebuilt tree:** Live interactive `Default`-desktop gate PASSED on the `E05B02C7…` bundle: `tests/run_all_tests.py --require-all` -> **`79 total, 79 passed, 0 skipped, 0 failed`** (`222.03s`, `2026-12-01 00:08:15`, `scratch/v323_interactive_gate_latest.log`). Live VB-Cable + Notepad benchmark (`scratch/paired_benchmarks/v323_vs_wispr_en10.json`, `2026-12-01 00:12:54`): FlowPilot `3.2.3.0` (`offline_local` `base`) achieved **`10/10` (100%) verified first-attempt delivery**, **`10/10` facts preserved**, **`769.85 ms` p50 / `1133.20 ms` p95** visible latency, **`17.82%` mean written WER**, and `384.71 MB` peak RSS; Wispr Flow `1.6.1655.0`'s side (`6/10` delivered) captured ambient room Tamil speech instead of `CABLE Output`, invalidating the pairwise delta until re-run on `CABLE Output`. `scripts/check_repository_consistency.py` (`79` suites, `0` errors), `desktop_app.py --self-test` (`0.66s`), `tests/test_standalone_binary_smoke.py` (`104.12 MB` RSS), and `tests/test_release_integrity_fixes.py` passed. Earlier post-upgrade offline benchmark on the same writing/audio engine is recorded in [COMPETITIVE_BENCHMARK_v3.2.3-final.json](evaluation/COMPETITIVE_BENCHMARK_v3.2.3-final.json) (`11.92%` onset WER, `+14.06%` 48kHz penalty, `18.47%` Tamil CV WER / `3.97%` CER, `18.0%` Polish CV WER, `100.0%` context/self-correction pass rate / `0.0%` formatted WER, `736.98 ms` P50 / `750.99 ms` P95 post-stop).
+- **Distribution & next steps:** Per [GEMINI_WINDOWS_DICTATION_DIRECTIVE.md](scope/GEMINI_WINDOWS_DICTATION_DIRECTIVE.md) (`2026-11-21`), **hold public distribution** until a clean paired Wispr Flow (`CABLE Output` verified) / optional Handy benchmark (`.\scripts\run_final_desktop_gate_and_benchmark.ps1 -SkipGate -Tag v323_vs_wispr_clean`), Slice 2 manual 7-app matrix, PR #20 commit/approval, and Authenticode code signing complete. Always run `.\.venv\Scripts\python.exe -X utf8 scripts/check_repository_consistency.py` after maintained doc edits.
+
+---
+
 Reviewed 2026-11-14. This is the current status entry point. Dated specifications,
 pilot receipts, audits, and the October Gemini handoff retain historical context;
 their completion labels do not establish the state of newer source or binaries.

@@ -4,7 +4,22 @@ Publication status checked 2026-11-14. The latest published application release 
 
 The 3.2.x entries below are local build records, not published GitHub releases. The `v3.2.3` record reflects the local rebuild from `1bd9337`, which passed the interactive Windows desktop gate but is not yet code signed or published; earlier 3.2.0–3.2.2 entries are prior local build records whose binary bytes were not revalidated. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
 
-## Local build record: v3.2.3, Windows x64 (unpublished candidate)
+## Local build record: v3.2.3, Windows x64 (unpublished candidate — 2026-11-30 rebuild)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source base | `feat/v323-runtime-fixes-and-release` (`a19280f` + local paired benchmark runner + Steps 1–5 release-readiness upgrades + delayed-render `_safe_clipboard_copy_is_default()` seam fix & desktop runner mutex guard; rebuilt 2026-11-30 with PyInstaller 6.22.3 and Inno Setup 6, superseding prior `a19280f` builds archived in `scratch/archive_20261130_pre_clipboard_seam_fix/`, `scratch/archive_20261130_pre_upgrade/`, and `scratch/archive_1bd9337/`) |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`287,360,556` bytes, `550` members, `94` notice files, CRC passed) |
+| Portable ZIP SHA-256 | `1D7E60AE72497C563DBB7185884828E781C5EB6820FDAD8D574DC5327B9E13AF` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`231,632,808` bytes / `220.90 MB`, `FileVersion` `3.2.3`, `ProductVersion` `3.2.3.0`) |
+| Installer SHA-256 | `2DA8A8C53E5A1874BA3043C535217563B4421260AA142D1BE0816D7B00591FA` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,638,872` bytes / `15.87 MB`, `FileVersion` `3.2.3.0`, `ProductVersion` `3.2.3.0`) |
+| Packaged EXE SHA-256 | `E05B02C7EFF4C9DD34BA67A7B0193CC4F2C79AA26FC2E010D82FD66491338F36` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`; no `signtool.exe` or code-signing certificate present on build host) |
+| Observed verification | Full interactive `Default`-desktop gate PASSED on this exact rebuilt bundle (`E05B02C7…`): `tests/run_all_tests.py --require-all` -> **`79 total, 79 passed, 0 skipped, 0 failed`** (`222.03s`, `2026-12-01 00:08:15`, `scratch/v323_interactive_gate_latest.log`). Live VB-Cable + Notepad benchmark (`scratch/paired_benchmarks/v323_vs_wispr_en10.json`, `2026-12-01 00:12:54`): FlowPilot `3.2.3.0` (bundled offline `base` CPU int8) achieved **`10/10` (100%) verified first-attempt delivery**, **`10/10` critical facts preserved**, **`769.85 ms` p50 / `1133.20 ms` p95** visible latency, **`17.82%` mean written WER**, **`384.71 MB` peak RSS**, and `10/10` foreground preserved. (Wispr Flow `1.6.1655.0`'s side of that paired run — `6/10` delivered — captured ambient room Tamil speech instead of `CABLE Output`, so the paired Wispr Flow comparison remains invalid until re-run via `-SkipGate` with Wispr Flow's mic verified on `CABLE Output`.) Other post-rebuild checks passed: `scripts/check_repository_consistency.py` (`79` suites, `0` errors), `desktop_app.py --self-test` (`0.66s`), `tests/test_standalone_binary_smoke.py` (`104.12 MB` RSS), and `tests/test_release_integrity_fixes.py`. Remaining public-release gates: clean paired Wispr Flow (`-SkipGate`) and optional Handy run, manual 7-app matrix, git commit/PR #20 approval, and Authenticode code signing. |
+
+## Local build record: v3.2.3, Windows x64 (superseded 2026-11-15 rebuild at `1bd9337`)
 
 | Item | Value |
 | --- | --- |
