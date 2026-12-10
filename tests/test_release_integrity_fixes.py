@@ -424,6 +424,23 @@ def test_installer_rejects_untrusted_partial_and_unknown_signature_combinations(
         assert not sidecar_exists, f"Unexpected sidecar for bundle={bundle_status!r}, installer={installer_status!r}"
 
 
+
+def test_installer_help_exits_without_compiling():
+    """`package_installer.py --help` used to ignore its arguments and run ISCC,
+    rebuilding the Setup exe from whatever bundle sat in dist/."""
+    import pytest
+    from scripts import package_installer
+
+    def refuse():
+        raise AssertionError("--help must not reach the Inno Setup compiler")
+
+    with patch.object(package_installer, "find_iscc", side_effect=refuse), \
+            redirect_stdout(io.StringIO()) as out:
+        with pytest.raises(SystemExit) as exited:
+            package_installer.main(["--help"])
+    assert exited.value.code == 0
+    assert "usage" in out.getvalue().lower()
+
 if __name__ == "__main__":
     test_injector_process_detection_is_live()
     test_failed_config_write_keeps_last_good_file()
@@ -443,4 +460,5 @@ if __name__ == "__main__":
     test_packager_help_imports_cleanly()
     test_release_notices_exist_in_a_fresh_checkout()
     test_installer_ships_third_party_notices()
+    test_installer_help_exits_without_compiling()
     print("[RESULT] Release integrity regression guards PASSED.")

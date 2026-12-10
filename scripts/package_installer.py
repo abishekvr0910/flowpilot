@@ -5,6 +5,7 @@ Compiles the Inno Setup script into a 1-click Windows installer:
 FlowPilot-Setup-v<version>.exe (plus .sha256 sidecar and optional Authenticode signing)
 """
 
+import argparse
 import hashlib
 import os
 import shutil
@@ -47,7 +48,14 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest().upper()
 
 
-def main():
+def main(argv=None):
+    argparse.ArgumentParser(
+        description=(
+            "Compile installer/flowpilot_setup.iss into dist/FlowPilot-Setup-v<version>.exe "
+            "from the bundle in dist/FlowPilot. Signing is controlled by the same environment "
+            "variables as scripts/package_windows_release.py."
+        )
+    ).parse_args([] if argv is None else argv)
     print("=" * 70)
     print("       FLOWPILOT 1-CLICK WINDOWS INSTALLER BUILDER")
     print("=" * 70)
@@ -129,4 +137,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
