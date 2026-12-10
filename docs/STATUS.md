@@ -17,8 +17,8 @@ Full report: [2026-12-10 red/blue audit](reviews/2026-12-10-red-blue-audit.md).
   checks each.
 - **Held under attack:** the local API (new `tests/test_api_attack_surface.py`, 17
   cases, mutation-checked), on-disk privacy, and model hash pinning.
-- **Open:** the 2026-12-09 full-desktop screenshots already pushed to the public repo
-  (owner decision), and the tabbed-Notepad harness leak.
+- **Open:** the tabbed-Notepad harness leak. The 2026-12-09 full-desktop screenshots
+  were deleted from the branch, but they remain in git history (`4a02560`).
 
 ## Delta Update (Verified 2026-12-10, Corner Cat)
 

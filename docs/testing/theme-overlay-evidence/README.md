@@ -11,9 +11,12 @@ desktop with real Notepad, not a mock. Exit code `0`, `8/8 checks OBSERVED, 0 fa
 | `20261209-222330-reveal-0375ms.png` | 6 words |
 | `20261209-222330-reveal-0532ms.png` | all 9 words, second line wrapping ("glass") |
 | `20261209-222330-reveal-0766ms.png` | finished reveal, held |
-| `20261209-222330-desktop.png` | Full screen: Notepad still focused and receiving text, overlay above the companion HUD |
 | `20261209-222330-contributor-mint-ink.png` | A pack dropped into the user themes folder, rendered without restart |
 | `20261209-222330-report.json` | Machine-readable copy of every check and frame |
+
+The run's full-desktop screenshots were removed on 2026-12-10: they showed the operator's
+terminal and session titles, and this repository is public. The focus result rests on the
+79 `GetForegroundWindow()` samples in check 5, not on a picture.
 
 ## Checks and how they were measured
 

@@ -122,6 +122,8 @@ def ink_pixels(pixmap) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep-notepad", action="store_true")
+    parser.add_argument("--desktop-shot", action="store_true",
+                        help="also save a full-desktop screenshot (captures everything on screen; keep it private)")
     args = parser.parse_args()
 
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
@@ -216,7 +218,7 @@ def main() -> int:
                 shown_words = len(getattr(reveal, "words", []) or [])
                 visible_words = reveal.visible_count(elapsed) if reveal is not None else 0
                 frames.append((int(elapsed), path, ink_pixels(pixmap), visible_words))
-                if index == 2:
+                if index == 2 and args.desktop_shot:
                     shot = QApplication.primaryScreen().grabWindow(0)
                     screen_shot = EVIDENCE_DIR / f"{stamp}-desktop.png"
                     shot.save(str(screen_shot))
