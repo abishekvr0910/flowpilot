@@ -43,6 +43,7 @@ class CharacterState:
     elapsed_ms: float = 0.0
     level: float = 0.0         # latest microphone level, 0..1
     sleeping: bool = False
+    hop: float = 0.0           # 0..1 through the single completion hop; 0 = grounded
     reduced_motion: bool = False
     accent: QColor = field(default_factory=lambda: QColor("#36CE84"))
 
@@ -165,7 +166,8 @@ def _paint_corner_cat(painter: QPainter, box: QRectF, state: CharacterState) -> 
     """
     progress = 0.0 if state.reduced_motion else max(0.0, min(1.0, state.progress))
     level = 0.0 if state.reduced_motion else max(0.0, min(1.0, state.level))
-    t = state.elapsed_ms / 1000.0
+    # Reduced motion freezes the clock: no tail sway, no drifting sleep dots.
+    t = 0.0 if state.reduced_motion else state.elapsed_ms / 1000.0
     w = box.width()
     h = box.height()
     cx = box.center().x()
@@ -176,10 +178,10 @@ def _paint_corner_cat(painter: QPainter, box: QRectF, state: CharacterState) -> 
     cream = QColor("#FBEBD2")
     accent = state.accent
 
-    # Hop arc: one clean jump while the words are arriving, settled afterwards.
+    # Hop arc: exactly the one jump PerchBehavior granted, grounded otherwise.
     hop = 0.0
-    if not state.reduced_motion and 0.0 < state.progress < 1.0:
-        hop = math.sin(min(1.0, state.progress * 1.15) * math.pi) * h * 0.10
+    if not state.reduced_motion and 0.0 < state.hop < 1.0:
+        hop = math.sin(state.hop * math.pi) * h * 0.10
     squash = 1.0 - min(0.16, level * 0.14) - (0.08 if hop > 1.0 else 0.0)
     lift = hop + level * h * 0.03
 

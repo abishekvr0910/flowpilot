@@ -39,7 +39,7 @@ SCHEMA_VERSION = 1
 ALLOWED_EFFECTS = frozenset({"glow", "arcane_pulse", "plain"})
 
 #: Procedural characters built into the app. Packs may reference one by id.
-BUILTIN_CHARACTERS = frozenset({"verdigris"})
+BUILTIN_CHARACTERS = frozenset({"verdigris", "corner-cat"})
 
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_PACKS = 64

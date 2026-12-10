@@ -9,7 +9,7 @@ PySide6 windows for the whole desktop experience: dashboard, tray, floating comp
 | File | Owns |
 |---|---|
 | floating_hud.py | Always on top companion HUD, `WS_EX_NOACTIVATE` through ctypes, no keyboard focus ever |
-| theme_overlay.py, theme_renderer.py | Opt-in word-reveal caption: separate `WS_EX_NOACTIVATE` window, bounded reveal, procedural Verdigris character, never inserts text |
+| theme_overlay.py, theme_renderer.py, theme_characters.py, perch_behavior.py | Opt-in word-reveal caption and Corner Cat perch: separate `WS_EX_NOACTIVATE` window, bounded reveal, procedural characters, sleep/wake/single-hop rules in pure Python, never inserts text |
 | companion_visibility_controller.py | Sole runtime owner of HUD show, hide and quiet edge presentation under spec 0001 |
 | tray_manager.py | Tray icon, menu, notifications, signal fan out for toggles |
 | flowpilot_dashboard.py | Main window that holds the hub views |

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "corner-cat",
+  "name": "Corner Cat",
+  "words": {
+    "effect": "glow",
+    "color": "#FFF4E3",
+    "accent": "#F2A65A",
+    "glow_alpha": 80
+  },
+  "reveal": {
+    "word_ms": 55,
+    "hold_ms": 2200
+  },
+  "character": {
+    "renderer": "corner-cat"
+  }
+}

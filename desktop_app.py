@@ -119,6 +119,7 @@ class FlowPilotApp:
         self.tray = TrayManager()
         # Word overlay: separate passive window, off unless a theme is selected.
         self.theme_overlay = ThemeOverlay()
+        self.theme_overlay.set_anchor(self.hud)
         self._theme_catalog = None
         self._active_theme = None
         self._reload_themes(announce=False)
@@ -366,23 +367,35 @@ class FlowPilotApp:
             self.theme_overlay.dismiss()
 
     def _feed_theme_overlay(self, payload: dict) -> None:
-        """Drive the overlay from the versioned speech-event surface only."""
+        """Drive the overlay from engine state payloads. It only observes."""
         overlay = getattr(self, "theme_overlay", None)
         if overlay is None:
             return
-        state = str(payload.get("state", "")).lower()
-        # A new session or a cancellation clears any lingering words.
-        if state in ("starting", "starting_recording", "listening", "recording",
-                     "cancelled", "error"):
-            overlay.dismiss()
-        if getattr(self, "_active_theme", None) is None:
-            return
         try:
+            state = str(payload.get("state", "")).lower()
+            session_id = str(payload.get("session_id", "") or "")
+
+            if state == "audio_level":
+                overlay.set_level(payload.get("level", 0.0))
+                return
+            if state in ("starting", "starting_recording", "listening", "recording"):
+                # A new session clears lingering words; a perching character stays.
+                overlay.begin_session(session_id)
+                overlay.clear_words()
+                return
+            if state in ("cancelled", "error"):
+                # Includes blocked password fields: no words, and never a hop.
+                overlay.end_session(session_id)
+                overlay.clear_words()
+                return
+            if getattr(self, "_active_theme", None) is None:
+                return
+
             from engine.speech_events import final_event_from_state
 
             event = final_event_from_state(payload)
             if event is not None:
-                overlay.show_utterance(event.text, anchor=self.hud)
+                overlay.show_utterance(event.text, anchor=self.hud, session_id=event.session_id)
         except Exception as exc:
             print(f"[FlowPilot Warning] Theme overlay: {exc}")
 

@@ -5,10 +5,18 @@ size, click-to-dictate widget with its own drag/position logic; growing it into
 a text surface would put the dictation hot path and the 13 companions at risk.
 A second, click-through, ``WS_EX_NOACTIVATE`` window keeps both simple.
 
+Two modes share the window:
+
+- **caption** — an already-delivered utterance revealed word by word, with the
+  theme's character beside it, then a fade.
+- **perch** — only for characters that declare one (``corner-cat``): a small
+  idle character beside the companion between utterances. It sleeps, wakes on
+  speech-level audio, and hops once per genuine completion (``PerchBehavior``).
+
 Hard invariants (see ui/AGENTS.md):
 - Never acquires keyboard focus, never calls ``activateWindow()``.
 - Never inserts text. It only paints a transcript that was already delivered.
-- Never appears when the companion is hidden or the theme is off.
+- The perch hides while its companion anchor is hidden.
 """
 
 from __future__ import annotations
@@ -17,10 +25,11 @@ import sys
 from typing import Optional
 
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
 from engine.theme_loader import ThemeManifest
+from ui.perch_behavior import PerchBehavior
 from ui.theme_characters import (
     CHARACTER_GAP,
     CharacterState,
@@ -41,23 +50,22 @@ SWP_NOACTIVATE = 0x0010
 
 PANEL_PAD = 14.0
 PANEL_RADIUS = 14.0
+#: Caption-row box of the default character; kept for callers and tests.
 CHARACTER_BOX = character_size("verdigris")
 PERCH_PAD = 8.0
+PERCH_MARGIN = 14
 FADE_OUT_MS = 260
 MIN_PANEL_WIDTH = 220.0
 MIN_PANEL_HEIGHT = 64.0
 
-#: Animation cadence. A sleeping cat only needs a few frames per second; an
-#: awake one gets the same 30 FPS as the HUD.
+#: Animation cadence. A sleeping perch only needs a few frames per second; an
+#: awake character or a running reveal gets the HUD's 30 FPS.
 SLEEP_TICK_MS = 120
 AWAKE_TICK_MS = 33
-#: Speech above this level wakes the cat and keeps it awake for AWAKE_HOLD_MS.
-SPEECH_LEVEL = 0.06
-AWAKE_HOLD_MS = 1200
 
 
 class ThemeOverlay(QWidget):
-    """Word-emergence caption for the active theme."""
+    """Word-emergence caption and optional perch for the active theme."""
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -66,13 +74,12 @@ class ThemeOverlay(QWidget):
         self._reduced_motion = False
         self._elapsed = QElapsedTimer()
         self._fade_started: Optional[QElapsedTimer] = None
-        # Perch state, used by characters that can idle beside the companion.
-        self._perched = False
         self._anchor: Optional[QWidget] = None
-        self._level = 0.0
+        self._perched = False
+        self._text_height = 0.0
+        self._behavior = PerchBehavior()
         self._clock = QElapsedTimer()
         self._clock.start()
-        self._awake_until_ms = 0.0
 
         self.setWindowFlags(
             Qt.FramelessWindowHint
@@ -91,7 +98,7 @@ class ThemeOverlay(QWidget):
         self._font.setWeight(QFont.DemiBold)
 
         self._anim_timer = QTimer(self)
-        self._anim_timer.setInterval(33)  # 30 FPS, matches the HUD
+        self._anim_timer.setInterval(AWAKE_TICK_MS)
         self._anim_timer.timeout.connect(self._on_tick)
 
         self._hide_timer = QTimer(self)
@@ -101,32 +108,74 @@ class ThemeOverlay(QWidget):
     # -- public API -------------------------------------------------------- #
 
     def apply_theme(self, theme: Optional[ThemeManifest]) -> None:
+        """Switch theme. A perching character appears at once; others wait for words."""
+        self.dismiss()
         self._theme = theme
-        if theme is None or not supports_perch(theme.character):
-            self.dismiss()
+        if self._has_perch():
+            self._enter_perch()
+
+    def set_anchor(self, anchor: Optional[QWidget]) -> None:
+        """The companion window the overlay sits beside."""
+        self._anchor = anchor
+        if self._perched:
+            self._sync_perch_visibility()
 
     def set_reduced_motion(self, reduced: bool) -> None:
         self._reduced_motion = bool(reduced)
+        self.update()
 
     @property
     def theme_id(self) -> str:
         return self._theme.id if self._theme else ""
 
     @property
+    def is_revealing(self) -> bool:
+        return self.isVisible() and self._reveal is not None
+
+    @property
     def is_perching(self) -> bool:
         return self._perched and self.isVisible() and self._reveal is None
 
-    def show_utterance(self, text: str, anchor: Optional[QWidget] = None) -> bool:
+    @property
+    def behavior(self) -> PerchBehavior:
+        return self._behavior
+
+    def now_ms(self) -> float:
+        return float(self._clock.elapsed())
+
+    def begin_session(self, session_id: str) -> None:
+        self._behavior.begin_session(session_id)
+
+    def end_session(self, session_id: str = "") -> None:
+        self._behavior.end_session(session_id)
+
+    def set_level(self, level: float) -> None:
+        """Normalized microphone level. Only a perching character reacts to it."""
+        if not self._has_perch():
+            return
+        self._behavior.on_level(level, self.now_ms())
+        if self.isVisible():
+            self._sync_tick_interval()
+
+    def show_utterance(
+        self,
+        text: str,
+        anchor: Optional[QWidget] = None,
+        session_id: str = "",
+    ) -> bool:
         """Reveal an already-delivered utterance. Returns False when nothing was shown."""
         if self._theme is None or not str(text or "").strip():
             return False
+        if anchor is not None:
+            self._anchor = anchor
+        if self._has_perch():
+            self._behavior.on_final(session_id, self.now_ms())
 
-        self._anchor = anchor
         self._perched = False
         self._reveal = RevealText(text, self._theme, max_width=self._available_text_width())
         width, height = self._content_size(self._reveal)
         self.setFixedSize(int(width), int(height))
-        self._position(anchor)
+        self._position_caption(self._anchor)
 
         self._set_window_opacity(1.0)
         self._fade_started = None
@@ -141,73 +190,55 @@ class ThemeOverlay(QWidget):
         self.update()
         return True
 
-    def show_perch(self, anchor: Optional[QWidget] = None) -> bool:
-        """Idle the character beside the companion, before any words arrive.
-
-        Only characters that declare a perch are allowed here; a words-only pack
-        or the warden never leaves a window sitting on the desktop.
-        """
-        if self._theme is None or not supports_perch(self._theme.character):
-            return False
-        if anchor is not None and not anchor.isVisible():
-            return False
-        if anchor is not None:
-            self._anchor = anchor
-        elif self._anchor is None:
-            self._anchor = None
-
-        self._hide_timer.stop()
-        self._fade_started = None
-        self._reveal = None
-        self._perched = True
-
-        side = int(character_size(self._theme.character) + PERCH_PAD * 2)
-        self.setFixedSize(side, side)
-        self._position_perch(self._anchor)
-        self._set_window_opacity(1.0)
-        if not self.isVisible():
-            self.show()
-            self._raise_without_activation()
-        self._sync_tick_interval()
-        self.update()
-        return True
-
-    def set_level(self, level: float) -> None:
-        """Feed a normalized microphone level; only the perch consumes it."""
-        try:
-            value = float(level)
-        except (TypeError, ValueError):
-            return
-        value = max(0.0, min(1.0, value))
-        # Fast attack, slow release so the cat reacts to speech, not to noise.
-        self._level = max(value, self._level * 0.55)
-        if value >= SPEECH_LEVEL:
-            self._awake_until_ms = float(self._clock.elapsed()) + AWAKE_HOLD_MS
-        if self._perched:
-            self._sync_tick_interval()
-            self.update()
-
-    def settle(self) -> None:
-        """End the words but keep a perchable character on screen."""
-        self.dismiss()
-        if self._theme is not None and supports_perch(self._theme.character):
-            self.show_perch(self._anchor)
+    def clear_words(self) -> None:
+        """Drop any caption. A perching character goes back to its perch."""
+        if self._has_perch():
+            self._enter_perch()
+        else:
+            self.dismiss()
 
     def dismiss(self) -> None:
+        """Hide everything: theme off, or the app is shutting the overlay down."""
         self._anim_timer.stop()
         self._hide_timer.stop()
         self._fade_started = None
         self._perched = False
         self._reveal = None
-        self._level = 0.0
-        self._awake_until_ms = 0.0
+        self._behavior.reset()
         self._set_window_opacity(1.0)
         if self.isVisible():
             self.hide()
 
-    @property
-    def is_revealing(self) -> bool:
-        return self.isVisible() and self._reveal is not None
+    # -- perch ------------------------------------------------------------- #
+
+    def _has_perch(self) -> bool:
+        return self._theme is not None and supports_perch(self._theme.character)
+
+    def _enter_perch(self) -> None:
+        self._hide_timer.stop()
+        self._fade_started = None
+        self._reveal = None
+        self._perched = True
+        side = int(character_size(self._theme.character) + PERCH_PAD * 2)
+        self.setFixedSize(side, side)
+        self._set_window_opacity(1.0)
+        self._sync_perch_visibility()
+        self._sync_tick_interval()
+        self.update()
+
+    def _anchor_hidden(self) -> bool:
+        return self._anchor is not None and not self._anchor.isVisible()
+
+    def _sync_perch_visibility(self) -> None:
+        """Follow the companion: hidden with it, beside it when it moves."""
+        if self._anchor_hidden():
+            if self.isVisible():
+                self.hide()
+            return
+        self._position_perch(self._anchor)
+        if not self.isVisible():
+            self.show()
+            self._raise_without_activation()
 
     # -- geometry ---------------------------------------------------------- #
 
@@ -219,9 +250,15 @@ class ThemeOverlay(QWidget):
             limit = min(limit, max(200.0, geom.width() * 0.34))
         return limit
 
+    def _character_box_size(self) -> float:
+        if self._theme is None or not self._theme.character:
+            return 0.0
+        return character_size(self._theme.character)
+
     def _content_size(self, reveal: RevealText) -> tuple[float, float]:
         text_w, text_h = reveal.measure(self._font)
-        char_size = character_size(self._theme.character) if self._theme and self._theme.character else 0.0
+        self._text_height = float(text_h)
+        char_size = self._character_box_size()
         char_w = (char_size + CHARACTER_GAP) if char_size else 0.0
         width = max(MIN_PANEL_WIDTH, text_w + char_w + PANEL_PAD * 2)
         height = max(
@@ -231,13 +268,22 @@ class ThemeOverlay(QWidget):
         )
         return width, height
 
-    def _position(self, anchor: Optional[QWidget]) -> None:
+    def _screen_geometry(self, anchor: Optional[QWidget]):
         screen = (anchor.screen() if anchor is not None else None) or self.screen() or QApplication.primaryScreen()
-        if screen is None:
-            return
-        geom = screen.availableGeometry()
-        width, height = self.width(), self.height()
+        return screen.availableGeometry() if screen is not None else None
 
+    def _clamped_move(self, geom, x: float, y: float) -> None:
+        width, height = self.width(), self.height()
+        x = max(geom.left() + 8, min(x, geom.right() - width - 8))
+        y = max(geom.top() + 8, min(y, geom.bottom() - height - 8))
+        if (int(x), int(y)) != (self.x(), self.y()):
+            self.move(int(x), int(y))
+
+    def _position_caption(self, anchor: Optional[QWidget]) -> None:
+        geom = self._screen_geometry(anchor)
+        if geom is None:
+            return
+        width, height = self.width(), self.height()
         if anchor is not None and anchor.isVisible():
             anchor_geom = anchor.frameGeometry()
             x = anchor_geom.right() - width
@@ -247,58 +293,60 @@ class ThemeOverlay(QWidget):
         else:
             x = geom.center().x() - width // 2
             y = geom.bottom() - height - 90
-
-        x = max(geom.left() + 8, min(x, geom.right() - width - 8))
-        y = max(geom.top() + 8, min(y, geom.bottom() - height - 8))
-        self.move(int(x), int(y))
+        self._clamped_move(geom, x, y)
 
     def _position_perch(self, anchor: Optional[QWidget]) -> None:
-        """Sit beside the companion's lower corner, clamped to the screen."""
-        screen = (anchor.screen() if anchor is not None else None) or self.screen() or QApplication.primaryScreen()
-        if screen is None:
+        """Sit beside the companion's lower corner, or in the screen corner."""
+        geom = self._screen_geometry(anchor)
+        if geom is None:
             return
-        geom = screen.availableGeometry()
         width, height = self.width(), self.height()
-
         if anchor is not None and anchor.isVisible():
             anchor_geom = anchor.frameGeometry()
-            x = anchor_geom.right() + 14
+            x = anchor_geom.left() - width - PERCH_MARGIN
             y = anchor_geom.bottom() - height
-            if x + width > geom.right() - 8:
-                x = anchor_geom.left() - width - 14
+            if x < geom.left() + 8:
+                x = anchor_geom.right() + PERCH_MARGIN
         else:
             x = geom.right() - width - 24
             y = geom.bottom() - height - 24
-
-        x = max(geom.left() + 8, min(x, geom.right() - width - 8))
-        y = max(geom.top() + 8, min(y, geom.bottom() - height - 8))
-        self.move(int(x), int(y))
-
-    def _is_awake(self) -> bool:
-        return float(self._clock.elapsed()) < self._awake_until_ms
-
-    def _sync_tick_interval(self, force_awake: bool = False) -> None:
-        awake = force_awake or self._is_awake()
-        interval = AWAKE_TICK_MS if awake else SLEEP_TICK_MS
-        if not self._anim_timer.isActive() or self._anim_timer.interval() != interval:
-            self._anim_timer.start(interval)
+        self._clamped_move(geom, x, y)
 
     # -- painting ---------------------------------------------------------- #
 
-    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
-        reveal = self._reveal
-        theme = self._theme
-        if reveal is None or theme is None:
-            return
+    def _character_state(self, progress: float) -> CharacterState:
+        now = self.now_ms()
+        accent = QColor(self._theme.words.accent) if self._theme else QColor("#36CE84")
+        return CharacterState(
+            progress=progress,
+            elapsed_ms=now,
+            level=self._behavior.level,
+            sleeping=self._behavior.is_sleeping(now),
+            hop=self._behavior.hop_phase(now),
+            reduced_motion=self._reduced_motion,
+            accent=accent,
+        )
 
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        theme = self._theme
+        if theme is None:
+            return
+        if self._reveal is not None:
+            self._paint_caption(theme, self._reveal)
+        elif self._perched and theme.character:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            box = QRectF(PERCH_PAD, PERCH_PAD, self.width() - PERCH_PAD * 2, self.height() - PERCH_PAD * 2)
+            paint_character(painter, theme.character, box, self._character_state(1.0))
+            painter.end()
+
+    def _paint_caption(self, theme: ThemeManifest, reveal: RevealText) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
 
         accent = QColor(theme.words.accent)
         panel = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
-
-        background = QColor(9, 15, 13, 236)
-        painter.setBrush(background)
+        painter.setBrush(QColor(9, 15, 13, 236))
         border = QColor(accent)
         border.setAlpha(150)
         painter.setPen(QPen(border, 1.3))
@@ -307,133 +355,79 @@ class ThemeOverlay(QWidget):
         elapsed = float(self._elapsed.elapsed()) if self._elapsed.isValid() else 0.0
         text_origin = QPointF(PANEL_PAD, PANEL_PAD)
 
-        if theme.character:
-            self._paint_character(painter, elapsed, reveal)
-            text_origin = QPointF(PANEL_PAD + CHARACTER_BOX + CHARACTER_GAP, PANEL_PAD)
+        char_size = self._character_box_size()
+        if char_size:
+            if self._reduced_motion or reveal.total_ms <= 0:
+                progress = 1.0
+            else:
+                progress = min(1.0, elapsed / reveal.total_ms)
+            box = QRectF(PANEL_PAD, PANEL_PAD, char_size, char_size)
+            paint_character(painter, theme.character, box, self._character_state(progress))
+            # Centre a short caption against a taller character.
+            text_top = PANEL_PAD + max(0.0, (char_size - self._text_height) / 2.0)
+            text_origin = QPointF(PANEL_PAD + char_size + CHARACTER_GAP, text_top)
 
         reveal.draw(painter, text_origin, elapsed, self._font, reduced_motion=self._reduced_motion)
         painter.end()
 
-    def _paint_character(self, painter: QPainter, elapsed: float, reveal: RevealText) -> None:
-        """Verdigris: an original hooded, masked arcane warden.
-
-        Original geometry only — no franchise silhouette, no scripted assets.
-        Bronze rim, patina accents, and a hood/shoulder silhouette keep it
-        readable at 46 px. The eyes brighten and the chest sigil fills as words
-        land, so the character reacts to the reveal instead of sitting idle.
-        """
-        progress = 0.0 if self._reduced_motion or reveal.total_ms <= 0 else min(1.0, elapsed / reveal.total_ms)
-        box = QRectF(PANEL_PAD, PANEL_PAD, CHARACTER_BOX, CHARACTER_BOX)
-        cx = box.center().x()
-        top = box.top()
-        accent = QColor(self._theme.words.accent) if self._theme else QColor("#36CE84")
-        bronze = QColor("#8A6E45")
-        iron = QColor("#16231F")
-        mantle = QColor("#0F3529")
-
-        # Aura behind the figure.
-        aura = QRadialGradient(QPointF(cx, box.center().y()), CHARACTER_BOX * 0.66)
-        glow = QColor(accent)
-        glow.setAlpha(int(40 + 70 * progress))
-        aura.setColorAt(0.0, glow)
-        glow_edge = QColor(accent)
-        glow_edge.setAlpha(0)
-        aura.setColorAt(1.0, glow_edge)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(aura)
-        painter.drawEllipse(QRectF(box.left(), box.top(), CHARACTER_BOX, CHARACTER_BOX))
-
-        def scaled(alpha: int) -> QColor:
-            return QColor(accent.red(), accent.green(), accent.blue(), alpha)
-
-        # Shoulders: a cloak that widens toward the panel's lower edge.
-        shoulders = QPainterPath()
-        shoulders.moveTo(cx - 9, top + 30)
-        shoulders.quadTo(cx - 20, top + 33, cx - 21, top + 45)
-        shoulders.lineTo(cx + 21, top + 45)
-        shoulders.quadTo(cx + 20, top + 33, cx + 9, top + 30)
-        shoulders.closeSubpath()
-        painter.setBrush(mantle)
-        painter.setPen(QPen(bronze, 1.1))
-        painter.drawPath(shoulders)
-
-        # Hood: a cowl peak that frames the mask.
-        hood = QPainterPath()
-        hood.moveTo(cx, top + 2)
-        hood.quadTo(cx - 16, top + 8, cx - 15, top + 26)
-        hood.quadTo(cx - 14, top + 33, cx - 8, top + 34)
-        hood.lineTo(cx + 8, top + 34)
-        hood.quadTo(cx + 14, top + 33, cx + 15, top + 26)
-        hood.quadTo(cx + 16, top + 8, cx, top + 2)
-        hood.closeSubpath()
-        painter.setBrush(QColor("#0B1A16"))
-        painter.setPen(QPen(bronze, 1.3))
-        painter.drawPath(hood)
-
-        # Face plate: tapered oval, iron with a bronze rim.
-        plate = QPainterPath()
-        plate.moveTo(cx - 8, top + 13)
-        plate.quadTo(cx, top + 9, cx + 8, top + 13)
-        plate.quadTo(cx + 7, top + 26, cx, top + 30)
-        plate.quadTo(cx - 7, top + 26, cx - 8, top + 13)
-        plate.closeSubpath()
-        painter.setBrush(iron)
-        painter.setPen(QPen(bronze, 1.2))
-        painter.drawPath(plate)
-
-        # Centre ridge and brow line.
-        painter.setPen(QPen(QColor(bronze.red(), bronze.green(), bronze.blue(), 190), 1.1))
-        painter.drawLine(QPointF(cx, top + 10), QPointF(cx, top + 29))
-        painter.drawLine(QPointF(cx - 7, top + 16), QPointF(cx + 7, top + 16))
-
-        # Eye slits: brightness tracks reveal progress.
-        eye = QColor(accent)
-        eye.setAlpha(int(200 + 55 * progress))
-        painter.setPen(QPen(eye, 2.2, Qt.SolidLine, Qt.RoundCap))
-        painter.drawLine(QPointF(cx - 6, top + 19), QPointF(cx - 2.0, top + 20))
-        painter.drawLine(QPointF(cx + 2.0, top + 20), QPointF(cx + 6, top + 19))
-
-        # Chest sigil: fills upward as words land.
-        sigil_w = 6.0
-        sigil_h = 7.0 * max(0.15, progress)
-        sigil_center_y = top + 38.5
-        sigil = QPainterPath()
-        sigil.moveTo(cx, sigil_center_y - sigil_h)
-        sigil.lineTo(cx + sigil_w, sigil_center_y)
-        sigil.lineTo(cx, sigil_center_y + sigil_h)
-        sigil.lineTo(cx - sigil_w, sigil_center_y)
-        sigil.closeSubpath()
-        painter.setBrush(scaled(int(60 + 130 * progress)))
-        painter.setPen(QPen(scaled(180), 1.0))
-        painter.drawPath(sigil)
-
-
     # -- lifecycle --------------------------------------------------------- #
 
+    def _sync_tick_interval(self, force_awake: bool = False) -> None:
+        now = self.now_ms()
+        awake = force_awake or self._behavior.is_awake(now)
+        interval = AWAKE_TICK_MS if awake else SLEEP_TICK_MS
+        if not self._anim_timer.isActive() or self._anim_timer.interval() != interval:
+            self._anim_timer.start(interval)
+
     def _on_tick(self) -> None:
-        reveal = self._reveal
-        if reveal is None:
-            self._anim_timer.stop()
-            return
-        elapsed = float(self._elapsed.elapsed())
-        if self._reduced_motion or reveal.is_complete(elapsed):
-            # Nothing left to animate; stop burning a 30 FPS timer.
-            self._anim_timer.stop()
         if self._fade_started is not None:
-            fade_elapsed = float(self._fade_started.elapsed())
-            ratio = min(1.0, fade_elapsed / FADE_OUT_MS)
+            ratio = min(1.0, float(self._fade_started.elapsed()) / FADE_OUT_MS)
             self._set_window_opacity(1.0 - ratio)
             if ratio >= 1.0:
-                self.dismiss()
+                self._finish_caption()
                 return
-        self.update()
+            self.update()
+            return
+
+        if self._reveal is not None:
+            elapsed = float(self._elapsed.elapsed())
+            done = self._reduced_motion or self._reveal.is_complete(elapsed)
+            if done and not self._has_perch():
+                # Nothing left to animate; stop burning a 30 FPS timer.
+                self._anim_timer.stop()
+            elif done:
+                self._sync_tick_interval()
+            self.update()
+            return
+
+        if self._perched:
+            self._sync_perch_visibility()
+            self._sync_tick_interval()
+            if self.isVisible():
+                self.update()
+            return
+
+        self._anim_timer.stop()
 
     def _begin_fade_out(self) -> None:
         if not self.isVisible():
+            self._finish_caption()
             return
         self._fade_started = QElapsedTimer()
         self._fade_started.start()
-        self._anim_timer.start()
+        self._anim_timer.start(AWAKE_TICK_MS)
+
+    def _finish_caption(self) -> None:
+        """Words are done: back to the perch, or gone."""
+        self._fade_started = None
+        if self._has_perch():
+            self._enter_perch()
+            return
+        self._anim_timer.stop()
+        self._reveal = None
+        self._set_window_opacity(1.0)
+        if self.isVisible():
+            self.hide()
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)

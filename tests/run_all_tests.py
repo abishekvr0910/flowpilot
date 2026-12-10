@@ -99,6 +99,7 @@ TESTS = [
     ("Paired VB-Cable Head-to-Head Benchmark Runner", "tests/test_paired_head_to_head.py"),
     ("Theme Pack Validation & Speech Event Contract", "tests/test_theme_packs.py"),
     ("Word Reveal Renderer & Passive Theme Overlay", "tests/test_theme_overlay.py"),
+    ("Corner Cat Perch: Wake, Single Hop & Session Guards", "tests/test_corner_cat.py"),
 ]
 
 

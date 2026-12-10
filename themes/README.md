@@ -5,7 +5,7 @@ way into your editor. Dictation itself is unchanged: the words reach your app
 first, the overlay replays them afterwards. The overlay never takes keyboard
 focus and never inserts text.
 
-**We ship no franchise characters.** Verdigris and Verdant Arcana are original.
+**We ship no franchise characters.** Verdigris, Verdant Arcana, and Corner Cat are original.
 Your desktop is yours — put whatever you like in your local themes folder. The
 bundled packs, the release archive, and the docs stay original so the project
 stays publishable. Please don't open a pull request containing someone else's
@@ -60,11 +60,22 @@ fetched, no file outside the folder is read.
 | `words.glow_alpha` | no | `0`–`255`, glow strength (default `90`) |
 | `reveal.word_ms` | no | `10`–`400` ms of pace per word (default `55`) |
 | `reveal.hold_ms` | no | `0`–`15000` ms the words stay after the reveal (default `2200`) |
-| `character.renderer` | no | `verdigris`, or omit for words only |
+| `character.renderer` | no | `verdigris`, `corner-cat`, or omit for words only |
 
 The reveal is bounded: a whole utterance always finishes between 220 ms and
 1200 ms, so a long paragraph never becomes a slideshow. `word_ms` sets the pace;
 the bounds keep it readable.
+
+### Characters
+
+- `verdigris` — the hooded Verdant Arcana warden. Appears beside the words only;
+  its eyes and chest sigil brighten as they land.
+- `corner-cat` — a small ginger cat that **perches beside the companion** the
+  whole time the theme is on. It sleeps while the room is quiet, wakes when the
+  microphone hears speech, and hops **once** when a spoken utterance is
+  delivered. It does not hop on silence, on a cancelled or blocked dictation, or
+  on a recovery paste. It hides when the companion is hidden. With reduced
+  motion on, it still wakes and sleeps but does not hop or sway.
 
 ### Effects
 
