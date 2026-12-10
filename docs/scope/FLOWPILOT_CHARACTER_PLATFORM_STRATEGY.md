@@ -2,7 +2,7 @@
 
 **Status:** research complete, decision pending from owner.
 **Date:** 2026-12-09. **Market data:** GitHub REST API, measured this session; star counts are live, not remembered.
-**Relationship to other docs:** this document is the market and strategy layer beneath [the shareable overlay handoff](FLOWPILOT_SHAREABLE_OVERLAY_HANDOFF.md). The handoff commissions the demo; this document decides whether the demo is worth commissioning and what it must prove. Where the two disagree, the handoff owns implementation scope and this document owns the reason.
+**Relationship to other docs:** this document decides whether the overlay demo is worth building and what it must prove; [themes/README.md](../../themes/README.md) documents the shipped format.
 
 ---
 
@@ -234,7 +234,7 @@ Order matters more than it looks: phase 4 is placed *after* the themes but it is
 
 **Status 2026-12-09 — phases 0 and 1 delivered.** One deliberate deviation: the text surface is a separate `ThemeOverlay` window anchored to the HUD, not a growable HUD, so the fixed-size click target and the 13 companions stay untouched. Evidence: `docs/testing/theme-overlay-evidence/20261209-222330-*` (earlier runs in `_superseded/`; 8/8 live checks, foreground never left Notepad, reveal 0→9 words in ~532 ms, malformed pack skipped, drop-in reload without restart). Phase 0's latency gate is met by construction rather than by measurement of the release path: the reveal consumes `final_event_from_state`, which is emitted after injection, so it cannot add release-to-text latency. Phases 2–5 remain open.
 
-**Status 2026-12-10 — phase 2 started, then stopped.** On 2026-12-09 the owner approved phase 2 (Corner Cat, a timed 5-minute contributor test, and a live-microphone check). The implementing OpenCode session reached its provider's free-usage limit at 23:02 that night. It left a Corner Cat painter and perch mode, committed as `f0138f6` and marked WIP. The cat is not registered in `BUILTIN_CHARACTERS`, no pack uses it, and the app never drives perch mode. The contributor test and the live-microphone check have not been run.
+**Status 2026-12-10 — phase 2 started, then stopped.** On 2026-12-09 the owner approved phase 2 (Corner Cat, a timed 5-minute contributor test, and a live-microphone check). Work stopped partway that night, leaving a Corner Cat painter and perch mode, committed as `f0138f6` and marked WIP. The cat is not registered in `BUILTIN_CHARACTERS`, no pack uses it, and the app never drives perch mode. The contributor test and the live-microphone check have not been run.
 
 **Status 2026-12-10 (later) — phase 2 delivered.** Corner Cat is registered and ships as `themes/corner-cat`; it perches, sleeps, wakes on speech and hops once per delivered utterance. The rules are in pure Python (`ui/perch_behavior.py`, 22 tests), and core has no starter-ID branch: the parser and painter dispatch on `character.renderer`. A live real-audio run passed 8/8 (`docs/testing/theme-overlay-evidence/20261210-203321-*`). Two parts of the gate are not met yet: an *outside* developer shipping a pack in under 5 minutes (only the implementer's 7.9 s is recorded), and a physical-microphone run.
 

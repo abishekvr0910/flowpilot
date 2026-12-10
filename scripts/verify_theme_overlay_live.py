@@ -313,8 +313,6 @@ def main() -> int:
         # ---- report ------------------------------------------------------ #
         summary = {
             "timestamp": stamp,
-            "config_dir": str(STAGE_DIR),
-            "evidence_dir": str(EVIDENCE_DIR),
             "frames": [
                 {"offset_ms": o, "path": p.name, "text_pixels": ink, "visible_words": words}
                 for o, p, ink, words in frames

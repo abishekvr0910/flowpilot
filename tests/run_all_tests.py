@@ -72,7 +72,7 @@ TESTS = [
 
     ("Personalization & Bounded Prompt Budgeting (PR 3)", "tests/test_personalization_pr3.py"),
     ("Bounded Voice Editing & Atomic Transactions (PR 4)", "tests/test_voice_editor_pr4.py"),
-    ("Kiki Anime Companion Prototype & States (Gemini B)", "tests/test_kiki_companion.py"),
+    ("Kiki Anime Companion Prototype & States", "tests/test_kiki_companion.py"),
     ("Handoff Integration & Adversarial Safety", "tests/test_review_integration.py"),
     ("Voice Command Mode & Local LLM Rewriting (PR 5)", "tests/test_voice_command_and_llm.py"),
     ("Modern UI Automation & Focus Robustness", "tests/test_target_verification_modern_apps.py"),

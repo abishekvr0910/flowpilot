@@ -13,7 +13,7 @@ Two modes share the window:
   idle character beside the companion between utterances. It sleeps, wakes on
   speech-level audio, and hops once per genuine completion (``PerchBehavior``).
 
-Hard invariants (see ui/AGENTS.md):
+Hard invariants:
 - Never acquires keyboard focus, never calls ``activateWindow()``.
 - Never inserts text. It only paints a transcript that was already delivered.
 - The perch hides while its companion anchor is hidden.

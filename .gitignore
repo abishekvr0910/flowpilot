@@ -58,3 +58,20 @@ external/
 
 # Private internal draft documents
 private/
+
+# AI-assistant instructions and agent handoffs stay local; never publish them.
+AGENTS.md
+CLAUDE.md
+CODEX.md
+GEMINI.md
+HANDOFF.md
+HANDOVER.md
+.claude/
+.codex/
+.gemini/
+.cursor/
+.opencode/
+docs/scope/GEMINI_*.md
+docs/scope/*_HANDOFF.md
+docs/reviews/*gemini*.md
+docs/handoffs/

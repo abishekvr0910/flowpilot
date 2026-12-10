@@ -1,7 +1,7 @@
 {
   "timestamp": "20261209-222330",
-  "config_dir": "C:\\Users\\moham\\AppData\\Local\\Temp\\flowpilot-theme-live-ci2phycl",
-  "evidence_dir": "S:\\APPs\\New folder\\docs\\testing\\theme-overlay-evidence",
+  "config_dir": "(temporary staging folder)",
+  "evidence_dir": "docs/testing/theme-overlay-evidence",
   "frames": [
     {
       "offset_ms": 47,
