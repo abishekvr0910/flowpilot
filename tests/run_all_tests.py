@@ -100,6 +100,7 @@ TESTS = [
     ("Theme Pack Validation & Speech Event Contract", "tests/test_theme_packs.py"),
     ("Word Reveal Renderer & Passive Theme Overlay", "tests/test_theme_overlay.py"),
     ("Corner Cat Perch: Wake, Single Hop & Session Guards", "tests/test_corner_cat.py"),
+    ("Local API Attack Surface: Rebinding, Traversal & WebSocket Guards", "tests/test_api_attack_surface.py"),
 ]
 
 
