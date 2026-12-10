@@ -236,6 +236,8 @@ Order matters more than it looks: phase 4 is placed *after* the themes but it is
 
 **Status 2026-12-10 — phase 2 started, then stopped.** On 2026-12-09 the owner approved phase 2 (Corner Cat, a timed 5-minute contributor test, and a live-microphone check). The implementing OpenCode session reached its provider's free-usage limit at 23:02 that night. It left a Corner Cat painter and perch mode, committed as `f0138f6` and marked WIP. The cat is not registered in `BUILTIN_CHARACTERS`, no pack uses it, and the app never drives perch mode. The contributor test and the live-microphone check have not been run.
 
+**Status 2026-12-10 (later) — phase 2 delivered.** Corner Cat is registered and ships as `themes/corner-cat`; it perches, sleeps, wakes on speech and hops once per delivered utterance. The rules are in pure Python (`ui/perch_behavior.py`, 22 tests), and core has no starter-ID branch: the parser and painter dispatch on `character.renderer`. A live real-audio run passed 8/8 (`docs/testing/theme-overlay-evidence/20261210-203321-*`). Two parts of the gate are not met yet: an *outside* developer shipping a pack in under 5 minutes (only the implementer's 7.9 s is recorded), and a physical-microphone run.
+
 **Do not build:** a marketplace, an account system, cloud sync for themes, or a scripting API. Each converts a small defensible product into a moderation and security liability before there is a single third-party pack.
 
 ---

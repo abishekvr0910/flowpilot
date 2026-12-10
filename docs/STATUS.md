@@ -1,5 +1,30 @@
 # FlowPilot current status and agent handoff
 
+## Delta Update (Verified 2026-12-10, Corner Cat)
+
+- **Overlay phase 2 is finished.** Corner Cat is registered (`BUILTIN_CHARACTERS`) and ships as
+  `themes/corner-cat`. It perches beside the companion. The sleep, wake and single-hop
+  rules live in pure-Python `ui/perch_behavior.py`: the cat wakes on speech-level audio
+  and hops once per delivered final for the current session in which speech was heard.
+  It never hops on silence, mic-open, cancel, error or blocked password fields, stale
+  sessions, repeated finals, or recovery replays. `desktop_app` feeds it only engine
+  payloads (`audio_level`, session start/end, the final). All characters now paint
+  through `ui/theme_characters.py`.
+- **Tests:** new `tests/test_corner_cat.py` (22). A deliberately broken version of each
+  hop guard fails at least one test.
+- **Live run (real audio, not a physical mic):** `scripts/verify_corner_cat_live.py`
+  passed 8/8 (`docs/testing/theme-overlay-evidence/20261210-203321-*`). A recorded clip
+  played through VB-Cable into FlowPilot's production recorder, STT and injector. The
+  cat perched asleep, woke during speech, hopped exactly once, and returned to its
+  perch. A silent session never hopped. Notepad kept the foreground, and no FlowPilot
+  window ever took it.
+- **Contributor test:** 7.9 s from copying `_template` to a rendered pack, but run by
+  the implementer. An outsider's timing is still open, and so is a physical-microphone
+  run.
+- **Open finding (STT, not the overlay):** in 2 of 4 live runs Whisper prepended words
+  that aren't in the audio ("Okay.", "You can see the"). The cable is silent at idle.
+  Cause not established; see the evidence README.
+
 ## Delta Update (Verified 2026-12-10)
 
 - **Everything is committed now.** `feat/v323-runtime-fixes-and-release` advanced from `a19280f`

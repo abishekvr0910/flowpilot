@@ -68,3 +68,73 @@ final code and passed. All other suites are independent of these modules.
   `Edit` host), so a test tab can stay open with its fixture file already deleted and
   raise a file-not-found dialog on the next launch. The leftover test-only Notepad
   processes were closed by hand after this run; no user Notepad window was touched.
+
+---
+
+# Corner Cat live evidence (phase 2) — 2026-12-10
+
+Produced by `python -X utf8 scripts/verify_corner_cat_live.py`. This used **real audio
+through the production pipeline**: a recorded English clip
+(`private/corpus/en/en-cv-007.wav`, "No one else could claim that.") played into
+`CABLE Input`. FlowPilot's own recorder captured it from `CABLE Output`, local Whisper
+`base` transcribed it, the injector pasted it into a dedicated Notepad document, and
+the overlay reacted only to the engine's state payloads. The one thing **not**
+exercised is a physical microphone. Exit code `0`, `8/8 checks OBSERVED, 0 failed`
+(run `20261210-203321`).
+
+| File | What it shows |
+|---|---|
+| `20261210-203321-cat-perch-asleep.png` | Theme on, before any speech: cat perched beside the companion, eyes closed, sleep dots |
+| `20261210-203321-cat-awake.png` | During playback: eyes open, ears up (awake in 108/142 samples while the clip played) |
+| `20261210-203321-cat-caption-hop.png` | Delivered utterance revealing, cat mid-hop with spark |
+| `20261210-203321-cat-perch-after.png` | After hold + fade: back on the perch, asleep |
+| `20261210-203321-cat-report.json` | Every check with its measured detail |
+
+Full-desktop screenshots aren't kept for these runs. They capture the operator's whole
+desktop (file names, other windows), and this repository is public. The script saves
+one only with `--desktop-shot`.
+
+Checks:
+
+1. **Perch asleep once the theme is on.** `corner-cat` was active, the window was 72x72
+   beside the visible HUD, and the cat was asleep.
+2. **Wakes on speech.** Awake in 108 of 142 samples during playback, asleep before it.
+3. **Utterance reaches Notepad.** State sequence `starting → listening →
+   partial_transcript → stopping → processing → validating → formatting → pasted`.
+   The clip's words were in the read-back buffer.
+4. **Exactly one hop.** One `on_final` call, granted, for the run's session id. The
+   repeated `partial_transcript` events did not hop.
+5. **Back on the perch** after the hold and fade.
+6. **Silent dictation never hops.** A second session with nothing playing went
+   `starting → listening → stopping → processing → idle`: no final, no hop, no text
+   added, never awake.
+7. **No FlowPilot window takes the foreground.** 611 samples. The overlay HWND never
+   appeared, and no window owned by the test process did.
+8. **Notepad holds the foreground** for the whole run. The only transition was the
+   initial focus on Notepad.
+
+Contributor test, timed and **run by the implementer, not an outsider**: following
+`themes/README.md` literally, I copied `_template`, changed `id`, `name` and colours, and
+added `"character": {"renderer": "corner-cat"}`. Discovery, selection, perch and
+render took **7.9 s**, with no loader issues. An outside developer's timing is still
+open.
+
+`_superseded/` keeps three earlier cat runs:
+
+- `202910`, 6/7: the focus check failed when the operator's Windows Terminal window took
+  the foreground. That isn't FlowPilot; the script now separates its own windows from
+  other processes.
+- `203055`, 8/8: run before the final caption-centring and hop-start fixes.
+- `203217`, 7/8: "utterance reaches Notepad" failed. The engine reported `pasted`, but
+  the read-back tab didn't hold the text. This is the tabbed-Notepad harness caveat
+  above: four leftover test Notepad processes from earlier runs were reusing one window.
+  It passed once those were closed.
+
+**Finding outside the overlay, open.** In two of the four live runs, Whisper put words
+in front of the clip's words that the clip doesn't contain: run `203217` delivered
+"Okay. No one else…" and run `203321` delivered "You can see the No one else could
+claim that.". The caption frames show this, and the overlay only replays delivered
+text. Over a 5 s capture the cable was silent at idle (RMS 0.00000), and Windows
+doesn't route system audio to it. The cause is not established. Both affected runs
+emitted a `partial_transcript` checkpoint, but so did a clean run (`203055`). This is
+a dictation-accuracy issue in the existing STT path, not in the theme overlay.
