@@ -2,7 +2,7 @@
 
 Local voice dictation for Windows, with a native PySide6 interface.
 
-[Get started](QUICKSTART.md) · [Current status and handoff](docs/STATUS.md) · [Privacy](PRIVACY.md) · [Support](SUPPORT.md) · [Downloads](https://github.com/abishekvr0910/flowpilot/releases)
+[Get started](QUICKSTART.md) · [Project status](docs/STATUS.md) · [Privacy](PRIVACY.md) · [Support](SUPPORT.md) · [Downloads](https://github.com/abishekvr0910/flowpilot/releases)
 
 [![CI](https://github.com/abishekvr0910/flowpilot/actions/workflows/ci.yml/badge.svg)](https://github.com/abishekvr0910/flowpilot/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -21,7 +21,7 @@ macOS is Apple's desktop operating system; it is separate from iOS/iPadOS.
 
 As checked on November 14, 2026, the latest published Windows download is [v3.1.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.1.3). Its installer and ZIP are unsigned. Source is version **3.2.3** and includes later changes; local build records for 3.2.x do not establish a published release. See the [artifact manifest](docs/release/RELEASE_ARTIFACT_MANIFEST.md) for the distinction and checksums.
 
-FlowPilot has working dictation, formatting, recovery, model setup, and desktop tools. Broad editor compatibility, speech quality across speakers, and release readiness require continued measurement. The [scope](docs/scope/index.md) and [current handoff](docs/STATUS.md) track these limits.
+FlowPilot has working dictation, formatting, recovery, model setup, and desktop tools. Broad editor compatibility, speech quality across speakers, and release readiness require continued measurement. The [scope](docs/scope/index.md) and [project status](docs/STATUS.md) track these limits.
 
 ## What it does
 
@@ -105,7 +105,7 @@ See [known issues](docs/testing/flowpilot_known_issues.md), the [benchmark proto
 
 ## Documentation and contributions
 
-- [Current status / next agent handoff](docs/STATUS.md)
+- [Project status](docs/STATUS.md)
 - [Scope and priorities](docs/scope/index.md)
 - [Handy source comparison](docs/research/HANDY_SOURCE_REVIEW_2026-11-14.md)
 - [Architecture](docs/architecture/flowpilot_desktop_architecture.md)
