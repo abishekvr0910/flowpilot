@@ -92,15 +92,52 @@ def package(bundle: Path, archive: Path) -> dict:
 def find_signtool() -> Optional[Path]:
     """Finds signtool.exe in PATH or standard Windows SDK install locations."""
     import shutil
-    which_path = shutil.which("signtool.exe")
+    which_path = shutil.which("signtool.exe") or shutil.which("signtool")
     if which_path:
         return Path(which_path)
-    sdk_root = Path("C:/Program Files (x86)/Windows Kits/10/bin")
-    if sdk_root.is_dir():
-        for candidate in sorted(sdk_root.glob("*/x64/signtool.exe"), reverse=True):
-            if candidate.is_file():
-                return candidate
+    sdk_roots = (
+        Path("C:/Program Files (x86)/Windows Kits/10/bin"),
+        Path("C:/Program Files (x86)/Microsoft Visual Studio/Shared/NuGetPackages/microsoft.windows.sdk.buildtools"),
+    )
+    for sdk_root in sdk_roots:
+        if sdk_root.is_dir():
+            candidates = []
+            for pattern in ("*/x64/signtool.exe", "*/bin/*/x64/signtool.exe"):
+                candidates.extend(sdk_root.glob(pattern))
+            for candidate in sorted(set(candidates), reverse=True):
+                if candidate.is_file():
+                    return candidate
     return None
+
+
+def get_authenticode_status(target_path: Path) -> str:
+    """Return the Windows Authenticode signature status string for target_path."""
+    path = Path(target_path)
+    if not path.is_file():
+        return "NotSigned"
+    env = os.environ.copy()
+    env["FLOWPILOT_SIG_TARGET"] = str(path.resolve())
+    try:
+        res = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "$sig = Get-AuthenticodeSignature -LiteralPath $env:FLOWPILOT_SIG_TARGET; Write-Output $sig.Status.ToString()",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+    except Exception:
+        return "Unknown"
+    if res.returncode != 0:
+        return "Unknown"
+    lines = (res.stdout or "").strip().splitlines()
+    return lines[-1].strip() if lines else "Unknown"
 
 
 def sign_executable(
@@ -186,6 +223,92 @@ def sign_executable(
     }
 
 
+def resolve_signing_requested(
+    *,
+    cert_path: Optional[Path] = None,
+    thumbprint: Optional[str] = None,
+    subject: Optional[str] = None,
+) -> bool:
+    """Return True when CLI options or environment credentials request Authenticode signing."""
+    return bool(
+        cert_path
+        or (thumbprint or "").strip()
+        or (subject or "").strip()
+        or (os.environ.get("FLOWPILOT_SIGN_PFX_PATH") or "").strip()
+        or (os.environ.get("FLOWPILOT_SIGN_CERT_BASE64") or "").strip()
+        or (os.environ.get("FLOWPILOT_SIGN_THUMBPRINT") or "").strip()
+        or (os.environ.get("FLOWPILOT_SIGN_SUBJECT") or "").strip()
+    )
+
+
+def sign_target_with_credentials(
+    target_path: Path,
+    *,
+    cert_path: Optional[Path] = None,
+    cert_password: Optional[str] = None,
+    thumbprint: Optional[str] = None,
+    subject: Optional[str] = None,
+    cert_store: str = "My",
+    use_machine_store: bool = False,
+    signtool_path: Optional[Path] = None,
+    timestamp_url: str = "http://timestamp.digicert.com",
+) -> tuple[bool, dict]:
+    """Resolve CLI/env signing credentials, sign target_path, and fail closed if requested signing fails."""
+    if cert_password is None and os.environ.get("FLOWPILOT_SIGN_PASSWORD"):
+        cert_password = os.environ.get("FLOWPILOT_SIGN_PASSWORD")
+
+    temp_cert_file = None
+    env_pfx_raw = (os.environ.get("FLOWPILOT_SIGN_PFX_PATH") or "").strip()
+    env_b64_raw = (os.environ.get("FLOWPILOT_SIGN_CERT_BASE64") or "").strip()
+    if not cert_path and env_pfx_raw:
+        env_pfx = Path(env_pfx_raw)
+        if not env_pfx.is_file():
+            raise RuntimeError("Configured signing certificate file does not exist")
+        cert_path = env_pfx
+    elif not cert_path and env_b64_raw:
+        import base64
+        import tempfile
+        try:
+            cert_bytes = base64.b64decode(env_b64_raw, validate=True)
+            if not cert_bytes:
+                raise ValueError("empty certificate")
+            temp_cert_file = tempfile.NamedTemporaryFile(suffix=".pfx", delete=False)
+            temp_cert_file.write(cert_bytes)
+            temp_cert_file.close()
+            cert_path = Path(temp_cert_file.name)
+        except Exception as exc:
+            if temp_cert_file is not None:
+                temp_cert_file.close()
+                Path(temp_cert_file.name).unlink(missing_ok=True)
+            raise RuntimeError("Configured signing certificate could not be decoded") from exc
+
+    resolved_thumbprint = (thumbprint or os.environ.get("FLOWPILOT_SIGN_THUMBPRINT") or "").strip() or None
+    resolved_subject = (subject or os.environ.get("FLOWPILOT_SIGN_SUBJECT") or "").strip() or None
+    signing_requested = bool(cert_path or resolved_thumbprint or resolved_subject)
+
+    try:
+        signing_info = sign_executable(
+            target_path,
+            cert_path=cert_path,
+            cert_password=cert_password,
+            thumbprint=resolved_thumbprint,
+            subject=resolved_subject,
+            cert_store=cert_store,
+            use_machine_store=use_machine_store,
+            signtool_path=signtool_path,
+            timestamp_url=timestamp_url,
+        )
+        if signing_requested and not signing_info["signed"]:
+            raise RuntimeError(f"Requested signing failed: {signing_info['status']}")
+        return signing_requested, signing_info
+    finally:
+        if temp_cert_file and os.path.exists(temp_cert_file.name):
+            try:
+                os.unlink(temp_cert_file.name)
+            except Exception:
+                pass
+
+
 def main(argv=None) -> dict:
     """Package an unsigned pilot or fail closed when signing was requested."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -204,66 +327,31 @@ def main(argv=None) -> dict:
     if args.cert_password_env and not args.cert:
         parser.error("--cert-password-env requires --cert")
 
-    cert_path = args.cert
     cert_password = None
     if args.cert_password_env:
         cert_password = os.environ.get(args.cert_password_env)
         if cert_password is None:
             parser.error(f"Signing password environment variable {args.cert_password_env} is not set")
-    elif not cert_password and os.environ.get("FLOWPILOT_SIGN_PASSWORD"):
-        cert_password = os.environ.get("FLOWPILOT_SIGN_PASSWORD")
 
-    temp_cert_file = None
-    if not cert_path and os.environ.get("FLOWPILOT_SIGN_PFX_PATH"):
-        env_pfx = Path(os.environ["FLOWPILOT_SIGN_PFX_PATH"])
-        if not env_pfx.is_file():
-            raise RuntimeError("Configured signing certificate file does not exist")
-        cert_path = env_pfx
-    elif not cert_path and os.environ.get("FLOWPILOT_SIGN_CERT_BASE64"):
-        import base64
-        import tempfile
-        try:
-            cert_bytes = base64.b64decode(os.environ["FLOWPILOT_SIGN_CERT_BASE64"], validate=True)
-            if not cert_bytes:
-                raise ValueError("empty certificate")
-            temp_cert_file = tempfile.NamedTemporaryFile(suffix=".pfx", delete=False)
-            temp_cert_file.write(cert_bytes)
-            temp_cert_file.close()
-            cert_path = Path(temp_cert_file.name)
-        except Exception as exc:
-            if temp_cert_file is not None:
-                temp_cert_file.close()
-                Path(temp_cert_file.name).unlink(missing_ok=True)
-            raise RuntimeError("Configured signing certificate could not be decoded") from exc
+    # Guard against pre-existing archive before signing mutates FlowPilot.exe in place.
+    resolved_archive = args.archive.resolve()
+    if resolved_archive.exists():
+        raise FileExistsError(f"Refusing to replace existing archive: {resolved_archive}")
 
-    thumbprint = args.thumbprint or os.environ.get("FLOWPILOT_SIGN_THUMBPRINT")
-    subject = args.subject or os.environ.get("FLOWPILOT_SIGN_SUBJECT")
-
-    signing_requested = bool(args.cert or cert_path or thumbprint or subject)
-
-    try:
-        signing_info = sign_executable(
-            args.bundle / "FlowPilot.exe",
-            cert_path=cert_path,
-            cert_password=cert_password,
-            thumbprint=thumbprint,
-            subject=subject,
-            cert_store=args.cert_store,
-            use_machine_store=args.use_machine_store,
-            signtool_path=args.signtool,
-            timestamp_url=args.timestamp_url,
-        )
-        if signing_requested and not signing_info["signed"]:
-            raise RuntimeError(f"Requested signing failed: {signing_info['status']}")
-        result = package(args.bundle, args.archive)
-        result["code_signing"] = signing_info
-        return result
-    finally:
-        if temp_cert_file and os.path.exists(temp_cert_file.name):
-            try:
-                os.unlink(temp_cert_file.name)
-            except Exception:
-                pass
+    _, signing_info = sign_target_with_credentials(
+        args.bundle / "FlowPilot.exe",
+        cert_path=args.cert,
+        cert_password=cert_password,
+        thumbprint=args.thumbprint,
+        subject=args.subject,
+        cert_store=args.cert_store,
+        use_machine_store=args.use_machine_store,
+        signtool_path=args.signtool,
+        timestamp_url=args.timestamp_url,
+    )
+    result = package(args.bundle, args.archive)
+    result["code_signing"] = signing_info
+    return result
 
 
 if __name__ == "__main__":
