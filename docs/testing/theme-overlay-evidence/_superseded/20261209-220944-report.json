@@ -1,0 +1,86 @@
+{
+  "timestamp": "20261209-220944",
+  "config_dir": "C:\\Users\\moham\\AppData\\Local\\Temp\\flowpilot-theme-live-blc_8q7k",
+  "evidence_dir": "S:\\APPs\\New folder\\docs\\testing\\theme-overlay-evidence",
+  "frames": [
+    {
+      "offset_ms": 47,
+      "path": "20261209-220944-reveal-0047ms.png",
+      "text_pixels": 1347,
+      "visible_words": 0
+    },
+    {
+      "offset_ms": 140,
+      "path": "20261209-220944-reveal-0140ms.png",
+      "text_pixels": 3027,
+      "visible_words": 2
+    },
+    {
+      "offset_ms": 250,
+      "path": "20261209-220944-reveal-0250ms.png",
+      "text_pixels": 4355,
+      "visible_words": 4
+    },
+    {
+      "offset_ms": 422,
+      "path": "20261209-220944-reveal-0422ms.png",
+      "text_pixels": 6965,
+      "visible_words": 7
+    },
+    {
+      "offset_ms": 530,
+      "path": "20261209-220944-reveal-0530ms.png",
+      "text_pixels": 8210,
+      "visible_words": 9
+    },
+    {
+      "offset_ms": 765,
+      "path": "20261209-220944-reveal-0765ms.png",
+      "text_pixels": 8210,
+      "visible_words": 9
+    }
+  ],
+  "desktop_screenshot": "20261209-220944-desktop.png",
+  "results": [
+    {
+      "check": "plain insertion before any theme",
+      "verdict": "OBSERVED",
+      "detail": "status=CONFIRMED_INSERTED, buffer_contains_phrase=True"
+    },
+    {
+      "check": "theme pack discovery + selection",
+      "verdict": "OBSERVED",
+      "detail": "active=verdant-arcana, catalog=('verdant-arcana',)"
+    },
+    {
+      "check": "overlay shown for the delivered utterance",
+      "verdict": "OBSERVED",
+      "detail": "visible at ~0 ms, geometry=526x87"
+    },
+    {
+      "check": "word-by-word reveal progresses",
+      "verdict": "OBSERVED",
+      "detail": "revealed words: 47ms:0 -> 140ms:2 -> 250ms:4 -> 422ms:7 -> 530ms:9 -> 765ms:9; text pixels: 47ms:1347 -> 140ms:3027 -> 250ms:4355 -> 422ms:6965 -> 530ms:8210 -> 765ms:8210; total=9"
+    },
+    {
+      "check": "foreground window never leaves Notepad",
+      "verdict": "OBSERVED",
+      "detail": "samples=67, distinct_foreground=[2229306], notepad=2229306, baseline_exe=notepad.exe"
+    },
+    {
+      "check": "overlay is a different HWND than Notepad and never foregrounded",
+      "verdict": "OBSERVED",
+      "detail": "overlay_hwnd=789350, notepad_hwnd=2229306"
+    },
+    {
+      "check": "malformed pack rejected, previous theme retained",
+      "verdict": "OBSERVED",
+      "detail": "active=verdant-arcana, issues=1, status='Theme: Verdant Arcana \u00b7 1 pack(s) skipped'"
+    },
+    {
+      "check": "new pack discovered and rendered without restart",
+      "verdict": "OBSERVED",
+      "detail": "discovered=True, active=mint-ink, frame=20261209-220944-contributor-mint-ink.png"
+    }
+  ]
+}

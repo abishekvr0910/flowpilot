@@ -18,6 +18,8 @@ class TrayManager(QObject):
     visibility_mode_requested = Signal(str)
     restore_hud_requested = Signal()
     switch_visual_requested = Signal()
+    reload_themes_requested = Signal()
+    theme_selected = Signal(str)
     settings_requested = Signal()
     studio_requested = Signal()
     quit_requested = Signal()
@@ -119,6 +121,18 @@ class TrayManager(QObject):
         self.action_switch_visual = self.menu.addAction("Cycle Appearance Style...")
         self.action_switch_visual.triggered.connect(self.switch_visual_requested.emit)
 
+        # Word theme: the overlay is opt-in, so "off" is the first entry.
+        self.theme_menu = self.menu.addMenu("✨ Word Theme")
+        self.theme_status_action = self.theme_menu.addAction("Theme: off")
+        self.theme_status_action.setEnabled(False)
+        self.action_reload_themes = self.theme_menu.addAction("↻ Reload Themes")
+        self.action_reload_themes.triggered.connect(self.reload_themes_requested.emit)
+        self.theme_menu.addSeparator()
+        self.theme_group = QActionGroup(self)
+        self.theme_group.setExclusive(True)
+        self._theme_actions = []
+        self.action_theme_off = self._add_theme_action("none", "Off (plain dictation)")
+
         self.menu.addSeparator()
 
         self.action_duck = self.menu.addAction("Silence Background Audio")
@@ -188,6 +202,46 @@ class TrayManager(QObject):
 
         self.tray_icon.setContextMenu(self.menu)
         self.tray_icon.activated.connect(self._on_tray_activated)
+
+    def _add_theme_action(self, theme_id: str, label: str):
+        action = self.theme_menu.addAction(label)
+        action.setCheckable(True)
+        self.theme_group.addAction(action)
+        action.triggered.connect(lambda checked=False, value=theme_id: self.theme_selected.emit(value))
+        self._theme_actions.append(action)
+        return action
+
+    def rebuild_theme_menu(self, themes, active_id: str = "none") -> None:
+        """Replace the discovered-theme entries without touching status or reload."""
+        for action in self._theme_actions:
+            self.theme_group.removeAction(action)
+            self.theme_menu.removeAction(action)
+            # Deferred: a rebuild can be triggered by this very action's signal.
+            action.deleteLater()
+        self._theme_actions = []
+
+        active = active_id or "none"
+        off_action = self._add_theme_action("none", "Off (plain dictation)")
+        if active == "none":
+            off_action.setChecked(True)
+
+        seen = set()
+        for theme_id, name in themes:
+            if theme_id in seen:
+                continue
+            seen.add(theme_id)
+            action = self._add_theme_action(theme_id, name)
+            if theme_id == active:
+                action.setChecked(True)
+
+        if not seen:
+            empty = self.theme_menu.addAction("No theme packs found")
+            empty.setEnabled(False)
+            self._theme_actions.append(empty)
+
+    def set_theme_status(self, message: str) -> None:
+        if hasattr(self, "theme_status_action"):
+            self.theme_status_action.setText(str(message))
 
     def set_language_info(self, current_lang: str, is_translate: bool = False):
         cur = (current_lang or "auto").lower()

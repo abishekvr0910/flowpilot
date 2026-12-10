@@ -21,6 +21,7 @@ The engine holds the whole dictation pipeline: audio capture, speech to text wit
 | audio_ducker.py | pycaw session mute while dictating (Windows), external tool adapters elsewhere |
 | personalization.py | Dictionary, aliases, voice snippets, prompt budget, process wide singleton |
 | writing_intelligence.py | FactGuard polishing, conservative entity guard |
+| speech_events.py, theme_loader.py | Versioned speech-event contract and data-only theme pack discovery/validation; no code execution, no network |
 | config.py | Defaults, JSON persistence, env based config path resolution |
 | local_llm.py | Strictly localhost calls to Ollama, LM Studio, llama.cpp |
 | server.py | Optional FastAPI and WebSocket app, bearer token auth, static web UI |

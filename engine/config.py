@@ -62,6 +62,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "auto_stop_on_silence": False,  # Manual toggle control by default; opt-in auto-stop prevents premature cutoffs
     "silence_timeout_sec": 2.5,  # Generous conversational pause (prevents cutting off natural speech)
     "hud_style": "mascot",  # "mascot" (Cartoon companion Pilot) or "wave" (Wispr dynamic bars)
+    "overlay_theme": "none",  # Theme pack id for the word overlay; "none" keeps it off (opt-in)
     "meeting_retention_days": 0,  # 0 = keep indefinitely, or 7, 30, 90, 365 days
     "enable_local_llm": False,  # Optional local writing model for open-ended voice edits/rewrites
     "local_llm_endpoint": "http://127.0.0.1:11434",  # Strictly localhost only

@@ -22,6 +22,8 @@ added_files = [
     ('ui/styles.css', 'ui'),
     ('assets', 'assets'),
     ('assets', 'faster_whisper/assets'),
+    # Data-only theme packs: discovered from sys._MEIPASS/themes in a frozen build.
+    ('themes', 'themes'),
 ]
 # Default GA distribution bundles only faster-whisper-base (141 MB) to keep installer size <= 300 MB.
 # Additional models (e.g. small, medium, indicconformer-ta) are downloaded on-demand by the user via Settings.

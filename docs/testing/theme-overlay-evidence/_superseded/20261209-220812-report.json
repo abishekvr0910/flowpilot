@@ -1,0 +1,75 @@
+{
+  "timestamp": "20261209-220812",
+  "config_dir": "C:\\Users\\moham\\AppData\\Local\\Temp\\flowpilot-theme-live-qzyeqvdz",
+  "evidence_dir": "S:\\APPs\\New folder\\docs\\testing\\theme-overlay-evidence",
+  "frames": [
+    {
+      "offset_ms": 0,
+      "path": "20261209-220812-reveal-0000ms.png",
+      "ink_pixels": 71463
+    },
+    {
+      "offset_ms": 359,
+      "path": "20261209-220812-reveal-0359ms.png",
+      "ink_pixels": 71463
+    },
+    {
+      "offset_ms": 390,
+      "path": "20261209-220812-reveal-0390ms.png",
+      "ink_pixels": 71463
+    },
+    {
+      "offset_ms": 547,
+      "path": "20261209-220812-reveal-0547ms.png",
+      "ink_pixels": 71463
+    },
+    {
+      "offset_ms": 812,
+      "path": "20261209-220812-reveal-0812ms.png",
+      "ink_pixels": 71463
+    }
+  ],
+  "desktop_screenshot": "20261209-220812-desktop.png",
+  "results": [
+    {
+      "check": "plain insertion before any theme",
+      "verdict": "OBSERVED",
+      "detail": "status=CONFIRMED_INSERTED, buffer_contains_phrase=True"
+    },
+    {
+      "check": "theme pack discovery + selection",
+      "verdict": "OBSERVED",
+      "detail": "active=verdant-arcana, catalog=('verdant-arcana',)"
+    },
+    {
+      "check": "overlay shown for the delivered utterance",
+      "verdict": "OBSERVED",
+      "detail": "visible at ~0 ms, geometry=526x87"
+    },
+    {
+      "check": "word-by-word reveal progresses",
+      "verdict": "FAILED",
+      "detail": "painted pixels per frame: 0ms:71463 -> 359ms:71463 -> 390ms:71463 -> 547ms:71463 -> 812ms:71463"
+    },
+    {
+      "check": "foreground window never leaves Notepad",
+      "verdict": "OBSERVED",
+      "detail": "samples=72, distinct_foreground=[2229306], notepad=2229306, baseline_exe=notepad.exe"
+    },
+    {
+      "check": "overlay is a different HWND than Notepad and never foregrounded",
+      "verdict": "OBSERVED",
+      "detail": "overlay_hwnd=29559464, notepad_hwnd=2229306"
+    },
+    {
+      "check": "malformed pack rejected, previous theme retained",
+      "verdict": "OBSERVED",
+      "detail": "active=verdant-arcana, issues=1, status='Theme: Verdant Arcana \u00b7 1 pack(s) skipped'"
+    },
+    {
+      "check": "new pack discovered and rendered without restart",
+      "verdict": "OBSERVED",
+      "detail": "discovered=True, active=mint-ink, frame=20261209-220812-contributor-mint-ink.png"
+    }
+  ]
+}

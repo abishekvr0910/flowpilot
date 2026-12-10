@@ -9,6 +9,7 @@ PySide6 windows for the whole desktop experience: dashboard, tray, floating comp
 | File | Owns |
 |---|---|
 | floating_hud.py | Always on top companion HUD, `WS_EX_NOACTIVATE` through ctypes, no keyboard focus ever |
+| theme_overlay.py, theme_renderer.py | Opt-in word-reveal caption: separate `WS_EX_NOACTIVATE` window, bounded reveal, procedural Verdigris character, never inserts text |
 | companion_visibility_controller.py | Sole runtime owner of HUD show, hide and quiet edge presentation under spec 0001 |
 | tray_manager.py | Tray icon, menu, notifications, signal fan out for toggles |
 | flowpilot_dashboard.py | Main window that holds the hub views |
@@ -25,6 +26,7 @@ PySide6 windows for the whole desktop experience: dashboard, tray, floating comp
 - Engine threads reach widgets only through `StateBridge.state_changed`; never poll engine objects from a dashboard timer.
 - The HUD never takes keyboard focus; keep the `WS_EX_NOACTIVATE` setup and the ctypes native font picks intact.
 - Route companion show and hide actions through CompanionVisibilityController. Do not call HUD show or hide from dashboard, tray, or Studio.
+- The word overlay is a passive surface: it may only paint already-delivered text, never call `activateWindow()`, and must own its hide timer instead of delaying delivery for animation.
 - Keep slow Windows audio session sampling off the Qt thread. The visibility controller reads the cached media signal and starts or stops its sampler with the HUD lifecycle.
 - Feature hubs are widgets appended in the dashboard; when adding one, keep the tray menu and hotkeys in sync.
 - Install the one application wheel guard through `workspace_style.py`. Page scrolling must not change a closed menu, slider, or tab selection; mouse and keyboard navigation still work.

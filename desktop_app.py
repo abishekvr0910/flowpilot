@@ -32,6 +32,7 @@ from engine.single_instance import SingleInstance
 from engine.orchestrator import FlowOrchestrator
 from engine.config import load_config, save_config
 from ui.floating_hud import FloatingHUD
+from ui.theme_overlay import ThemeOverlay
 from ui.tray_manager import TrayManager
 from ui.settings_dialog import SettingsDialog
 from ui.companion_studio import CompanionStudioDialog
@@ -116,6 +117,11 @@ class FlowPilotApp:
         # 2. Initialize UI Components
         self.hud = FloatingHUD()
         self.tray = TrayManager()
+        # Word overlay: separate passive window, off unless a theme is selected.
+        self.theme_overlay = ThemeOverlay()
+        self._theme_catalog = None
+        self._active_theme = None
+        self._reload_themes(announce=False)
         self.dashboard = FlowPilotDashboard(
             config=self.config,
             on_save_config=self._on_save_settings,
@@ -188,6 +194,8 @@ class FlowPilotApp:
         self.tray.show_now_requested.connect(self.visibility.show_now)
         self.tray.visibility_mode_requested.connect(self.visibility.set_mode)
         self.tray.switch_visual_requested.connect(self.hud.toggle_visual_style)
+        self.tray.reload_themes_requested.connect(self._on_reload_themes_clicked)
+        self.tray.theme_selected.connect(self._on_theme_selected)
         self.tray.ducking_toggled.connect(self._on_ducking_toggled)
         self.tray.smart_pause_toggled.connect(self._on_smart_pause_toggled)
 
@@ -267,6 +275,7 @@ class FlowPilotApp:
 
         self.hud.update_state(state, payload)
         self.tray.set_state(state)
+        self._feed_theme_overlay(payload)
 
         # Sync with dashboard components
         if hasattr(self, 'dashboard') and self.dashboard:
@@ -299,6 +308,83 @@ class FlowPilotApp:
         if state == "error":
             err = payload.get("message", "Unknown error")
             self.tray.show_notification("FlowPilot Error", err, is_error=True)
+
+    # -------------------------------------------------------------
+    # Word theme overlay (opt-in, never inserts text)
+    # -------------------------------------------------------------
+    def _reduced_motion_enabled(self) -> bool:
+        try:
+            return bool(get_companion_store().get_all().get("reduced_motion", False))
+        except Exception:
+            return False
+
+    def _reload_themes(self, announce: bool = True) -> None:
+        """Discover packs, keep the previous theme if the request fails."""
+        from engine import theme_loader
+
+        if getattr(self, "theme_overlay", None) is None:
+            return
+
+        catalog = theme_loader.discover()
+        self._theme_catalog = catalog
+
+        requested = str(self.config.get("overlay_theme", "none") or "none")
+        manifest, message = theme_loader.select(catalog, requested, self._active_theme)
+        self._active_theme = manifest
+        self.config["overlay_theme"] = manifest.id if manifest is not None else "none"
+
+        self.theme_overlay.set_reduced_motion(self._reduced_motion_enabled())
+        self.theme_overlay.apply_theme(manifest)
+
+        if hasattr(self, "tray") and self.tray:
+            self.tray.rebuild_theme_menu(
+                [(theme.id, theme.name) for theme in catalog.themes],
+                manifest.id if manifest is not None else "none",
+            )
+            status = message
+            if catalog.issues:
+                status += f" · {len(catalog.issues)} pack(s) skipped"
+            self.tray.set_theme_status(status)
+
+        if announce:
+            print(f"[FlowPilot Themes] {message}")
+            print(f"[FlowPilot Themes] roots → {catalog.describe_roots()}")
+            for issue in catalog.issues:
+                print(f"[FlowPilot Themes] skipped {issue.describe()}")
+
+    def _on_reload_themes_clicked(self) -> None:
+        self._reload_themes(announce=True)
+
+    def _on_theme_selected(self, theme_id: str) -> None:
+        self.config["overlay_theme"] = theme_id
+        try:
+            save_config(self.config)
+        except Exception as exc:
+            print(f"[FlowPilot Warning] Could not persist theme choice: {exc}")
+        self._reload_themes(announce=True)
+        if self._active_theme is None:
+            self.theme_overlay.dismiss()
+
+    def _feed_theme_overlay(self, payload: dict) -> None:
+        """Drive the overlay from the versioned speech-event surface only."""
+        overlay = getattr(self, "theme_overlay", None)
+        if overlay is None:
+            return
+        state = str(payload.get("state", "")).lower()
+        # A new session or a cancellation clears any lingering words.
+        if state in ("starting", "starting_recording", "listening", "recording",
+                     "cancelled", "error"):
+            overlay.dismiss()
+        if getattr(self, "_active_theme", None) is None:
+            return
+        try:
+            from engine.speech_events import final_event_from_state
+
+            event = final_event_from_state(payload)
+            if event is not None:
+                overlay.show_utterance(event.text, anchor=self.hud)
+        except Exception as exc:
+            print(f"[FlowPilot Warning] Theme overlay: {exc}")
 
     def _handle_notice(self, payload: dict):
         """Show an engine warning without changing HUD or tray state."""
@@ -391,6 +477,8 @@ class FlowPilotApp:
         mode = self.visibility.store.get("visibility_mode", "smart")
         self.tray.set_visibility_status(mode, presentation, reason)
         self.dashboard.home_page.set_visibility_status(presentation, reason)
+        if presentation == "hidden" and getattr(self, "theme_overlay", None) is not None:
+            self.theme_overlay.dismiss()
 
     def _on_visibility_error(self, message: str):
         self.tray.show_notification("Companion setting not saved", message, is_error=True)
@@ -442,6 +530,12 @@ class FlowPilotApp:
             self.config.get("language", "auto"),
             self.config.get("translate_to_english", False)
         )
+        if getattr(self, "theme_overlay", None) is not None:
+            self.theme_overlay.set_reduced_motion(self._reduced_motion_enabled())
+            if self.config.get("overlay_theme", "none") != (
+                self._active_theme.id if self._active_theme else "none"
+            ):
+                self._reload_themes(announce=False)
         return True
 
     def cycle_language_quick_switch(self):
@@ -598,6 +692,9 @@ class FlowPilotApp:
             self.dashboard._force_close = True
             self.dashboard.close()
         self.hud.close()
+        if getattr(self, "theme_overlay", None) is not None:
+            self.theme_overlay.dismiss()
+            self.theme_overlay.close()
         self.app.quit()
 
     def run(self):

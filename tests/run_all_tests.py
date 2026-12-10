@@ -97,6 +97,8 @@ TESTS = [
     ("Keep Microphone Ready, Recording-Ready Cue & Settings Saves", "tests/test_keep_mic_ready.py"),
     ("Clipboard Snapshot & Conditional Restore After Paste", "tests/test_clipboard_restore.py"),
     ("Paired VB-Cable Head-to-Head Benchmark Runner", "tests/test_paired_head_to_head.py"),
+    ("Theme Pack Validation & Speech Event Contract", "tests/test_theme_packs.py"),
+    ("Word Reveal Renderer & Passive Theme Overlay", "tests/test_theme_overlay.py"),
 ]
 
 
