@@ -152,7 +152,8 @@ class DeliveryObserver:
         timeout_sec: float = 3.0,
         settle_window_sec: float = 0.20,
         poll_interval_sec: float = 0.01,
-        observation_method: str = "custom_reader"
+        observation_method: str = "custom_reader",
+        ignore_whitespace_only: bool = False,
     ) -> DeliveryObservationRecord:
         """Observe pure insertions; injected_text is the dispatched transcript payload.
 
@@ -206,8 +207,9 @@ class DeliveryObserver:
                 previous = current
             delta = _insertion_delta(self.baseline_text, current)
             is_dup = _is_duplicate_injection(delta, injected_text)
+            has_content = bool(delta.strip()) if (ignore_whitespace_only and injected_text is None) else bool(delta)
             # Correlate only newly inserted text, never a token already in the baseline.
-            candidate = bool(delta) and (
+            candidate = has_content and (
                 injected_text is None
                 or delta == injected_text
                 or injected_text.startswith(delta)

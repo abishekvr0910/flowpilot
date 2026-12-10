@@ -96,6 +96,7 @@ TESTS = [
     ("Hotkey Conflict Notice (Error Only Without a Working Dictation Shortcut)", "tests/test_hotkey_conflict_notice.py"),
     ("Keep Microphone Ready, Recording-Ready Cue & Settings Saves", "tests/test_keep_mic_ready.py"),
     ("Clipboard Snapshot & Conditional Restore After Paste", "tests/test_clipboard_restore.py"),
+    ("Paired VB-Cable Head-to-Head Benchmark Runner", "tests/test_paired_head_to_head.py"),
 ]
 
 
