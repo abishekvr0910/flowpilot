@@ -21,6 +21,13 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QRadialGr
 from PySide6.QtWidgets import QApplication, QWidget
 
 from engine.theme_loader import ThemeManifest
+from ui.theme_characters import (
+    CHARACTER_GAP,
+    CharacterState,
+    character_size,
+    paint_character,
+    supports_perch,
+)
 from ui.theme_renderer import RevealText
 
 GWL_EXSTYLE = -20
@@ -34,11 +41,19 @@ SWP_NOACTIVATE = 0x0010
 
 PANEL_PAD = 14.0
 PANEL_RADIUS = 14.0
-CHARACTER_BOX = 46.0
-CHARACTER_GAP = 12.0
+CHARACTER_BOX = character_size("verdigris")
+PERCH_PAD = 8.0
 FADE_OUT_MS = 260
 MIN_PANEL_WIDTH = 220.0
 MIN_PANEL_HEIGHT = 64.0
+
+#: Animation cadence. A sleeping cat only needs a few frames per second; an
+#: awake one gets the same 30 FPS as the HUD.
+SLEEP_TICK_MS = 120
+AWAKE_TICK_MS = 33
+#: Speech above this level wakes the cat and keeps it awake for AWAKE_HOLD_MS.
+SPEECH_LEVEL = 0.06
+AWAKE_HOLD_MS = 1200
 
 
 class ThemeOverlay(QWidget):
@@ -51,6 +66,13 @@ class ThemeOverlay(QWidget):
         self._reduced_motion = False
         self._elapsed = QElapsedTimer()
         self._fade_started: Optional[QElapsedTimer] = None
+        # Perch state, used by characters that can idle beside the companion.
+        self._perched = False
+        self._anchor: Optional[QWidget] = None
+        self._level = 0.0
+        self._clock = QElapsedTimer()
+        self._clock.start()
+        self._awake_until_ms = 0.0
 
         self.setWindowFlags(
             Qt.FramelessWindowHint
@@ -80,7 +102,7 @@ class ThemeOverlay(QWidget):
 
     def apply_theme(self, theme: Optional[ThemeManifest]) -> None:
         self._theme = theme
-        if theme is None:
+        if theme is None or not supports_perch(theme.character):
             self.dismiss()
 
     def set_reduced_motion(self, reduced: bool) -> None:
@@ -90,11 +112,17 @@ class ThemeOverlay(QWidget):
     def theme_id(self) -> str:
         return self._theme.id if self._theme else ""
 
+    @property
+    def is_perching(self) -> bool:
+        return self._perched and self.isVisible() and self._reveal is None
+
     def show_utterance(self, text: str, anchor: Optional[QWidget] = None) -> bool:
         """Reveal an already-delivered utterance. Returns False when nothing was shown."""
         if self._theme is None or not str(text or "").strip():
             return False
 
+        self._anchor = anchor
+        self._perched = False
         self._reveal = RevealText(text, self._theme, max_width=self._available_text_width())
         width, height = self._content_size(self._reveal)
         self.setFixedSize(int(width), int(height))
@@ -106,17 +134,73 @@ class ThemeOverlay(QWidget):
 
         self.show()
         self._raise_without_activation()
-        self._anim_timer.start()
+        self._sync_tick_interval(force_awake=True)
 
         hold = max(0, int(self._theme.hold_ms))
         self._hide_timer.start(self._reveal.total_ms + hold)
         self.update()
         return True
 
+    def show_perch(self, anchor: Optional[QWidget] = None) -> bool:
+        """Idle the character beside the companion, before any words arrive.
+
+        Only characters that declare a perch are allowed here; a words-only pack
+        or the warden never leaves a window sitting on the desktop.
+        """
+        if self._theme is None or not supports_perch(self._theme.character):
+            return False
+        if anchor is not None and not anchor.isVisible():
+            return False
+        if anchor is not None:
+            self._anchor = anchor
+        elif self._anchor is None:
+            self._anchor = None
+
+        self._hide_timer.stop()
+        self._fade_started = None
+        self._reveal = None
+        self._perched = True
+
+        side = int(character_size(self._theme.character) + PERCH_PAD * 2)
+        self.setFixedSize(side, side)
+        self._position_perch(self._anchor)
+        self._set_window_opacity(1.0)
+        if not self.isVisible():
+            self.show()
+            self._raise_without_activation()
+        self._sync_tick_interval()
+        self.update()
+        return True
+
+    def set_level(self, level: float) -> None:
+        """Feed a normalized microphone level; only the perch consumes it."""
+        try:
+            value = float(level)
+        except (TypeError, ValueError):
+            return
+        value = max(0.0, min(1.0, value))
+        # Fast attack, slow release so the cat reacts to speech, not to noise.
+        self._level = max(value, self._level * 0.55)
+        if value >= SPEECH_LEVEL:
+            self._awake_until_ms = float(self._clock.elapsed()) + AWAKE_HOLD_MS
+        if self._perched:
+            self._sync_tick_interval()
+            self.update()
+
+    def settle(self) -> None:
+        """End the words but keep a perchable character on screen."""
+        self.dismiss()
+        if self._theme is not None and supports_perch(self._theme.character):
+            self.show_perch(self._anchor)
+
     def dismiss(self) -> None:
         self._anim_timer.stop()
         self._hide_timer.stop()
         self._fade_started = None
+        self._perched = False
+        self._reveal = None
+        self._level = 0.0
+        self._awake_until_ms = 0.0
         self._set_window_opacity(1.0)
         if self.isVisible():
             self.hide()
@@ -137,9 +221,14 @@ class ThemeOverlay(QWidget):
 
     def _content_size(self, reveal: RevealText) -> tuple[float, float]:
         text_w, text_h = reveal.measure(self._font)
-        char_w = (CHARACTER_BOX + CHARACTER_GAP) if self._theme and self._theme.character else 0.0
+        char_size = character_size(self._theme.character) if self._theme and self._theme.character else 0.0
+        char_w = (char_size + CHARACTER_GAP) if char_size else 0.0
         width = max(MIN_PANEL_WIDTH, text_w + char_w + PANEL_PAD * 2)
-        height = max(MIN_PANEL_HEIGHT, text_h + PANEL_PAD * 2)
+        height = max(
+            MIN_PANEL_HEIGHT,
+            text_h + PANEL_PAD * 2,
+            (char_size + PANEL_PAD * 2) if char_size else 0.0,
+        )
         return width, height
 
     def _position(self, anchor: Optional[QWidget]) -> None:
@@ -162,6 +251,37 @@ class ThemeOverlay(QWidget):
         x = max(geom.left() + 8, min(x, geom.right() - width - 8))
         y = max(geom.top() + 8, min(y, geom.bottom() - height - 8))
         self.move(int(x), int(y))
+
+    def _position_perch(self, anchor: Optional[QWidget]) -> None:
+        """Sit beside the companion's lower corner, clamped to the screen."""
+        screen = (anchor.screen() if anchor is not None else None) or self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        geom = screen.availableGeometry()
+        width, height = self.width(), self.height()
+
+        if anchor is not None and anchor.isVisible():
+            anchor_geom = anchor.frameGeometry()
+            x = anchor_geom.right() + 14
+            y = anchor_geom.bottom() - height
+            if x + width > geom.right() - 8:
+                x = anchor_geom.left() - width - 14
+        else:
+            x = geom.right() - width - 24
+            y = geom.bottom() - height - 24
+
+        x = max(geom.left() + 8, min(x, geom.right() - width - 8))
+        y = max(geom.top() + 8, min(y, geom.bottom() - height - 8))
+        self.move(int(x), int(y))
+
+    def _is_awake(self) -> bool:
+        return float(self._clock.elapsed()) < self._awake_until_ms
+
+    def _sync_tick_interval(self, force_awake: bool = False) -> None:
+        awake = force_awake or self._is_awake()
+        interval = AWAKE_TICK_MS if awake else SLEEP_TICK_MS
+        if not self._anim_timer.isActive() or self._anim_timer.interval() != interval:
+            self._anim_timer.start(interval)
 
     # -- painting ---------------------------------------------------------- #
 
