@@ -694,7 +694,7 @@ class FloatingHUD(QWidget):
         toast_text = self._toast_message
         font = QFont("Segoe UI", 8, QFont.Bold)
         p.setFont(font)
-        fm = QFontMetrics(font)
+        fm = p.fontMetrics()
         text_w = min(float(w - 4), float(fm.horizontalAdvance(toast_text) + 14))
         toast_rect = QRectF((w - text_w) / 2.0, max(2.0, float(h - 22)), text_w, 20.0)
         p.setBrush(QColor(17, 24, 39, 235))
