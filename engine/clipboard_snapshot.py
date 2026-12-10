@@ -14,10 +14,11 @@ The caller then leaves the clipboard untouched and delivers the text another way
 import ctypes
 import logging
 import sys
+import threading
 import time
 from ctypes import wintypes
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Callable, Optional, Tuple
 
 logger = logging.getLogger("FlowPilot.Clipboard")
 
@@ -82,6 +83,31 @@ _KIND_EMF = "emf"
 _GMEM_MOVEABLE = 0x0002
 _GMEM_ZEROINIT = 0x0040
 _HWND_MESSAGE = -3
+WM_CLOSE = 0x0010
+WM_QUIT = 0x0012
+WM_RENDERFORMAT = 0x0305
+WM_RENDERALLFORMATS = 0x0306
+WM_DESTROYCLIPBOARD = 0x0307
+_ERROR_CLASS_ALREADY_EXISTS = 1410
+_LRESULT = ctypes.c_ssize_t
+_WNDPROC = ctypes.WINFUNCTYPE(_LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+
+class _WNDCLASSEXW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.UINT),
+        ("style", wintypes.UINT),
+        ("lpfnWndProc", _WNDPROC),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", wintypes.HINSTANCE),
+        ("hIcon", wintypes.HICON),
+        ("hCursor", wintypes.HANDLE),
+        ("hbrBackground", wintypes.HBRUSH),
+        ("lpszMenuName", wintypes.LPCWSTR),
+        ("lpszClassName", wintypes.LPCWSTR),
+        ("hIconSm", wintypes.HICON),
+    ]
 
 
 @dataclass(frozen=True)
@@ -187,6 +213,22 @@ class _Win32:
         g.SetEnhMetaFileBits.restype = wintypes.HANDLE
         g.DeleteEnhMetaFile.argtypes = [wintypes.HANDLE]
         g.DeleteEnhMetaFile.restype = wintypes.BOOL
+        u.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        u.DefWindowProcW.restype = _LRESULT
+        u.RegisterClassExW.argtypes = [ctypes.POINTER(_WNDCLASSEXW)]
+        u.RegisterClassExW.restype = wintypes.ATOM
+        u.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+        u.GetMessageW.restype = wintypes.BOOL
+        u.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+        u.TranslateMessage.restype = wintypes.BOOL
+        u.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+        u.DispatchMessageW.restype = _LRESULT
+        u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        u.PostMessageW.restype = wintypes.BOOL
+        u.PostQuitMessage.argtypes = [ctypes.c_int]
+        u.PostQuitMessage.restype = None
+        k.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        k.GetModuleHandleW.restype = wintypes.HMODULE
 
     # -- clipboard ownership -------------------------------------------------
     def open(self) -> int:
@@ -466,3 +508,254 @@ def write_snapshot(snapshot: ClipboardSnapshot) -> bool:
         return _write_snapshot_open(api, snapshot)
     finally:
         api.close(hwnd)
+
+
+_LEASE_CLASS_NAME = "FlowPilotClipboardLeaseOwner"
+_LEASE_CLASS_LOCK = threading.Lock()
+_LEASE_CLASS_REGISTERED = False
+_LEASES_BY_HWND: dict[int, "ClipboardReadLease"] = {}
+_LEASES_LOCK = threading.Lock()
+
+
+def _lease_wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+    key = int(hwnd or 0)
+    with _LEASES_LOCK:
+        lease = _LEASES_BY_HWND.get(key)
+    api = _api()
+    if lease is not None:
+        if msg == WM_RENDERFORMAT and int(wparam) == CF_UNICODETEXT:
+            lease._handle_render_format(api)
+            return 0
+        if msg == WM_RENDERALLFORMATS:
+            lease._handle_render_all_formats(api, key)
+            return 0
+        if msg == WM_DESTROYCLIPBOARD:
+            lease._handle_destroy_clipboard()
+            return 0
+        if msg == WM_CLOSE:
+            api.user32.PostQuitMessage(0)
+            return 0
+    return int(api.user32.DefWindowProcW(hwnd, msg, wparam, lparam))
+
+
+_LEASE_WNDPROC = _WNDPROC(_lease_wndproc)
+
+
+def _ensure_lease_window_class(api: _Win32) -> bool:
+    global _LEASE_CLASS_REGISTERED
+    with _LEASE_CLASS_LOCK:
+        if _LEASE_CLASS_REGISTERED:
+            return True
+        wc = _WNDCLASSEXW()
+        wc.cbSize = ctypes.sizeof(_WNDCLASSEXW)
+        wc.lpfnWndProc = _LEASE_WNDPROC
+        wc.hInstance = api.kernel32.GetModuleHandleW(None)
+        wc.lpszClassName = _LEASE_CLASS_NAME
+        ctypes.set_last_error(0)
+        atom = api.user32.RegisterClassExW(ctypes.byref(wc))
+        if atom or ctypes.get_last_error() == _ERROR_CLASS_ALREADY_EXISTS:
+            _LEASE_CLASS_REGISTERED = True
+            return True
+        return False
+
+
+class ClipboardReadLease:
+    """Short-lived delayed-render clipboard owner providing consumer read receipts.
+
+    Used purely as a restoration timing signal; never establishes destination paste confirmation.
+    """
+
+    def __init__(
+        self,
+        text: str,
+        exclude_from_history: bool = True,
+        on_consumed: Optional[Callable[[int], None]] = None,
+        on_ownership_lost: Optional[Callable[[], None]] = None,
+    ):
+        self._payload = _encode_text(text)
+        self._exclude_from_history = exclude_from_history
+        self._on_consumed = on_consumed
+        self._on_ownership_lost = on_ownership_lost
+        self._hwnd: int = 0
+        self._thread: Optional[threading.Thread] = None
+        self._ready = threading.Event()
+        self._closing_for_restore = False
+        self._suppress_render_all = False
+        self._suppress_receipts = False
+        self._rendered = False
+        self._notified_consumed = False
+        self._notified_lost = False
+        self.sequence: Optional[int] = None
+        self.consumed: bool = False
+        self.ownership_lost: bool = False
+        self._start_failed = False
+
+    def suppress_receipts(self) -> None:
+        self._suppress_receipts = True
+        self._closing_for_restore = True
+        self._suppress_render_all = True
+
+    def _start(self, api: _Win32) -> bool:
+        if not _ensure_lease_window_class(api):
+            return False
+        self._thread = threading.Thread(
+            target=self._pump_loop,
+            args=(api,),
+            name="FlowPilot.ClipboardLease",
+            daemon=True,
+        )
+        self._thread.start()
+        if not self._ready.wait(timeout=0.35):
+            self.close(for_restore=True)
+            return False
+        return (not self._start_failed) and (self.sequence is not None)
+
+    def _pump_loop(self, api: _Win32) -> None:
+        hinst = api.kernel32.GetModuleHandleW(None)
+        hwnd = api.user32.CreateWindowExW(
+            0, _LEASE_CLASS_NAME, None, 0, 0, 0, 0, 0,
+            wintypes.HWND(_HWND_MESSAGE), None, hinst, None,
+        )
+        if not hwnd:
+            self._start_failed = True
+            self._ready.set()
+            return
+        self._hwnd = int(hwnd)
+        with _LEASES_LOCK:
+            _LEASES_BY_HWND[self._hwnd] = self
+
+        opened = False
+        for attempt in range(OPEN_ATTEMPTS):
+            if api.user32.OpenClipboard(wintypes.HWND(self._hwnd)):
+                opened = True
+                break
+            time.sleep(OPEN_RETRY_SECONDS * (1 + attempt // 4))
+        if not opened:
+            with _LEASES_LOCK:
+                _LEASES_BY_HWND.pop(self._hwnd, None)
+            api.user32.DestroyWindow(wintypes.HWND(self._hwnd))
+            self._hwnd = 0
+            self._start_failed = True
+            self._ready.set()
+            return
+
+        written = False
+        try:
+            if api.user32.EmptyClipboard():
+                # Delayed rendering: stage NULL handle for CF_UNICODETEXT so the first
+                # consumer GetClipboardData(CF_UNICODETEXT) triggers WM_RENDERFORMAT.
+                ctypes.set_last_error(0)
+                api.user32.SetClipboardData(CF_UNICODETEXT, None)
+                written = ctypes.get_last_error() == 0
+                if written and self._exclude_from_history:
+                    _write_markers(api)
+        finally:
+            api.user32.CloseClipboard()
+
+        if not written:
+            with _LEASES_LOCK:
+                _LEASES_BY_HWND.pop(self._hwnd, None)
+            api.user32.DestroyWindow(wintypes.HWND(self._hwnd))
+            self._hwnd = 0
+            self._start_failed = True
+            self._ready.set()
+            return
+
+        self.sequence = api.sequence()
+        self._ready.set()
+
+        msg = wintypes.MSG()
+        try:
+            while api.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                api.user32.TranslateMessage(ctypes.byref(msg))
+                api.user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            hwnd_to_destroy = self._hwnd
+            self._hwnd = 0
+            with _LEASES_LOCK:
+                _LEASES_BY_HWND.pop(hwnd_to_destroy, None)
+            if hwnd_to_destroy:
+                api.user32.DestroyWindow(wintypes.HWND(hwnd_to_destroy))
+
+    def _handle_render_format(self, api: _Win32) -> None:
+        if api.write_global(CF_UNICODETEXT, self._payload):
+            self._rendered = True
+            self.consumed = True
+            seq = api.sequence()
+            self.sequence = seq
+            if not self._suppress_receipts and not self._notified_consumed and self._on_consumed is not None:
+                self._notified_consumed = True
+                cb = self._on_consumed
+                threading.Thread(
+                    target=lambda: cb(seq),
+                    name="FlowPilot.ClipboardReceipt",
+                    daemon=True,
+                ).start()
+
+    def _handle_render_all_formats(self, api: _Win32, hwnd_int: int) -> None:
+        if self._suppress_render_all or self._rendered:
+            return
+        if api.user32.OpenClipboard(wintypes.HWND(hwnd_int)):
+            try:
+                if api.write_global(CF_UNICODETEXT, self._payload):
+                    self._rendered = True
+                    self.sequence = api.sequence()
+            finally:
+                api.user32.CloseClipboard()
+
+    def _handle_destroy_clipboard(self) -> None:
+        self.ownership_lost = True
+        if (
+            not self._closing_for_restore
+            and not self._suppress_receipts
+            and not self._notified_lost
+            and self._on_ownership_lost is not None
+        ):
+            self._notified_lost = True
+            cb = self._on_ownership_lost
+            threading.Thread(
+                target=cb,
+                name="FlowPilot.ClipboardLost",
+                daemon=True,
+            ).start()
+        _api().user32.PostQuitMessage(0)
+
+    def close(self, for_restore: bool = False) -> None:
+        self._closing_for_restore = for_restore
+        self._suppress_render_all = for_restore
+        hwnd = self._hwnd
+        if hwnd:
+            try:
+                _api().user32.PostMessageW(wintypes.HWND(hwnd), WM_CLOSE, 0, 0)
+            except Exception:
+                pass
+        thread = self._thread
+        if thread is not None and thread.is_alive() and threading.current_thread() is not thread:
+            thread.join(timeout=0.5)
+
+
+def stage_text_with_receipt(
+    text: str,
+    exclude_from_history: bool = True,
+    on_consumed: Optional[Callable[[int], None]] = None,
+    on_ownership_lost: Optional[Callable[[], None]] = None,
+) -> Optional[ClipboardReadLease]:
+    """Stage text via Win32 delayed rendering when native _Win32 API is active.
+
+    Returns None when native Win32 delayed rendering is unavailable (including under
+    in-memory test doubles), so callers fall back to immediate write_text().
+    """
+    if not is_supported():
+        return None
+    api = _api()
+    if not isinstance(api, _Win32):
+        return None
+    lease = ClipboardReadLease(
+        text=text,
+        exclude_from_history=exclude_from_history,
+        on_consumed=on_consumed,
+        on_ownership_lost=on_ownership_lost,
+    )
+    if not lease._start(api):
+        return None
+    return lease

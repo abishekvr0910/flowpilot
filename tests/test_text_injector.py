@@ -321,12 +321,15 @@ def test_terminal_shift_insert_routing():
     assert "powershell.exe" in TextInjector.TERMINAL_APP_PROCESSES
     assert "alacritty.exe" in TextInjector.TERMINAL_APP_PROCESSES
 
+    _reset_clipboard_state()
+    board = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes("Prior clip"))])
+
     # Mintty is outside the direct Unicode console classes.
-    with patch.object(TextInjector, '_get_target_process_name', return_value="mintty.exe"), \
+    with installed(board), \
+         patch.object(TextInjector, '_uses_native_clipboard', return_value=True), \
+         patch.object(TextInjector, '_get_target_process_name', return_value="mintty.exe"), \
          patch('engine.text_injector.target_has_higher_integrity', return_value=False), \
          patch.object(TextInjector, '_resolve_verified_foreground', return_value=(True, 300, None)), \
-         patch.object(TextInjector, '_safe_clipboard_copy', return_value=True), \
-         patch.object(TextInjector, '_safe_clipboard_paste', return_value="Prior clip"), \
          patch.object(TextInjector, '_original_clipboard', None), \
          patch('engine.text_injector.win32gui.IsWindow', return_value=True), \
          patch('engine.text_injector.win32gui.GetForegroundWindow', return_value=300), \
@@ -343,12 +346,15 @@ def test_terminal_shift_insert_routing():
         assert win32con.VK_INSERT in called_vks
         assert win32con.VK_CONTROL not in called_vks
 
+    _reset_clipboard_state()
+    board2 = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes("Prior clip"))])
+
     # Standard app (Notepad): should dispatch VK_CONTROL + ord('V')
-    with patch.object(TextInjector, '_get_target_process_name', return_value="notepad.exe"), \
+    with installed(board2), \
+         patch.object(TextInjector, '_uses_native_clipboard', return_value=True), \
+         patch.object(TextInjector, '_get_target_process_name', return_value="notepad.exe"), \
          patch('engine.text_injector.target_has_higher_integrity', return_value=False), \
          patch.object(TextInjector, '_resolve_verified_foreground', return_value=(True, 400, None)), \
-         patch.object(TextInjector, '_safe_clipboard_copy', return_value=True), \
-         patch.object(TextInjector, '_safe_clipboard_paste', return_value="Prior clip"), \
          patch.object(TextInjector, '_original_clipboard', None), \
          patch('engine.text_injector.win32gui.IsWindow', return_value=True), \
          patch('engine.text_injector.win32gui.GetForegroundWindow', return_value=400), \

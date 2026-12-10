@@ -61,10 +61,18 @@ class TimerCapture:
 
 
 def reset_injector_state():
+    TextInjector._close_active_clipboard_lease(for_restore=True)
+    if TextInjector._restore_timer is not None:
+        try:
+            TextInjector._restore_timer.cancel()
+        except Exception:
+            pass
     TextInjector._restore_timer = None
     TextInjector._original_clipboard = None
     TextInjector._last_copy_seq = None
     TextInjector._last_write_seq = None
+    TextInjector._paste_in_flight_gen = None
+    TextInjector._consumed_in_gen = None
     TextInjector.last_injected_text = ""
 
 
@@ -275,6 +283,155 @@ class MemoryClipboardRestoreTests(unittest.TestCase):
         self.assertEqual(board.text(), "dictated words", "Copy Last is the user's own copy")
 
 
+class _FakeClipboardLease:
+    """Deterministic fake delayed-render lease for testing read-receipt timing."""
+
+    def __init__(self, board, text, on_consumed=None, on_ownership_lost=None):
+        self.board = board
+        self.text = text
+        self.on_consumed = on_consumed
+        self.on_ownership_lost = on_ownership_lost
+        self.sequence = board.seq + 1
+        board.seq = self.sequence
+        board.items = [(cs.CF_UNICODETEXT, text_bytes(text))]
+        self.suppressed = False
+        self.closed = False
+
+    def suppress_receipts(self):
+        self.suppressed = True
+
+    def close(self, for_restore=False):
+        self.closed = True
+
+    def simulate_consume(self):
+        self.board.seq += 1
+        self.sequence = self.board.seq
+        if not self.suppressed and self.on_consumed is not None:
+            self.on_consumed(self.sequence)
+
+    def simulate_ownership_lost(self):
+        if not self.suppressed and self.on_ownership_lost is not None:
+            self.on_ownership_lost()
+
+
+class ClipboardReadReceiptTests(unittest.TestCase):
+    def setUp(self):
+        reset_injector_state()
+
+    def tearDown(self):
+        reset_injector_state()
+
+    def test_read_receipt_shortens_hold_to_quiet_period_without_upgrading_status(self):
+        board = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes("user rich text")), (HTML_FORMAT, HTML)])
+        timers = TimerCapture()
+        leases = []
+
+        def fake_stage(text, exclude_from_history=True, on_consumed=None, on_ownership_lost=None):
+            lease = _FakeClipboardLease(board, text, on_consumed=on_consumed, on_ownership_lost=on_ownership_lost)
+            leases.append(lease)
+            return lease
+
+        with ExitStack() as stack:
+            stack.enter_context(installed(board))
+            stack.enter_context(patch.object(cs, "stage_text_with_receipt", side_effect=fake_stage))
+            target_patches(stack, timers=timers)
+            result = TextInjector.inject_with_status("dictated words", target_hwnd=100)
+
+            # Read receipt is ONLY a timing signal, never destination paste confirmation.
+            self.assertEqual(result.status, InjectionStatus.SENT_UNVERIFIED)
+            self.assertEqual(len(leases), 1)
+            self.assertEqual(len(timers.timers), 1)
+            self.assertAlmostEqual(timers.timers[0].delay, 1.8, places=2)
+
+            # Consumer reads delayed clipboard format -> ceiling timer replaced with 0.25s quiet timer
+            leases[0].simulate_consume()
+            self.assertTrue(timers.timers[0].cancelled)
+            self.assertEqual(len(timers.timers), 2)
+            self.assertAlmostEqual(timers.timers[1].delay, 0.25, places=2)
+
+            timers.fire(1)
+        self.assertEqual(board.text(), "user rich text")
+        self.assertEqual(dict(board.contents())[HTML_FORMAT], HTML)
+        self.assertTrue(leases[0].closed)
+
+    def test_early_read_receipt_during_paste_schedules_quiet_period_directly(self):
+        board = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes("prior copy"))])
+        timers = TimerCapture()
+        leases = []
+
+        def fake_stage(text, exclude_from_history=True, on_consumed=None, on_ownership_lost=None):
+            lease = _FakeClipboardLease(board, text, on_consumed=on_consumed, on_ownership_lost=on_ownership_lost)
+            leases.append(lease)
+            return lease
+
+        def keybd_consumes(*_args, **_kwargs):
+            if leases and leases[-1].sequence == board.seq:
+                leases[-1].simulate_consume()
+
+        with ExitStack() as stack:
+            stack.enter_context(installed(board))
+            stack.enter_context(patch.object(cs, "stage_text_with_receipt", side_effect=fake_stage))
+            keybd, _ = target_patches(stack, timers=timers)
+            keybd.side_effect = keybd_consumes
+            result = TextInjector.inject_with_status("early read words", target_hwnd=100)
+
+        self.assertEqual(result.status, InjectionStatus.SENT_UNVERIFIED)
+        self.assertEqual(len(timers.timers), 1)
+        self.assertAlmostEqual(timers.timers[0].delay, 0.25, places=2)
+        with installed(board):
+            timers.fire(0)
+        self.assertEqual(board.text(), "prior copy")
+
+    def test_ownership_loss_cancels_restore_and_keeps_newer_user_copy(self):
+        board = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes("original text"))])
+        timers = TimerCapture()
+        leases = []
+
+        def fake_stage(text, exclude_from_history=True, on_consumed=None, on_ownership_lost=None):
+            lease = _FakeClipboardLease(board, text, on_consumed=on_consumed, on_ownership_lost=on_ownership_lost)
+            leases.append(lease)
+            return lease
+
+        with ExitStack() as stack:
+            stack.enter_context(installed(board))
+            stack.enter_context(patch.object(cs, "stage_text_with_receipt", side_effect=fake_stage))
+            target_patches(stack, timers=timers)
+            TextInjector.inject_with_status("dictated words", target_hwnd=100)
+
+        board.other_app_copy("user copied something else")
+        leases[0].simulate_ownership_lost()
+        self.assertTrue(timers.timers[0].cancelled)
+        self.assertIsNone(TextInjector._original_clipboard)
+        with installed(board):
+            timers.fire(0)
+        self.assertEqual(board.text(), "user copied something else")
+
+    def test_unconsumed_lease_falls_back_to_ceiling_hold_for_slow_apps(self):
+        board = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes("slack user clip"))])
+        timers = TimerCapture()
+        leases = []
+
+        def fake_stage(text, exclude_from_history=True, on_consumed=None, on_ownership_lost=None):
+            lease = _FakeClipboardLease(board, text, on_consumed=on_consumed, on_ownership_lost=on_ownership_lost)
+            leases.append(lease)
+            return lease
+
+        with ExitStack() as stack:
+            stack.enter_context(installed(board))
+            stack.enter_context(patch.object(cs, "stage_text_with_receipt", side_effect=fake_stage))
+            target_patches(stack, timers=timers)
+            stack.enter_context(patch.object(TextInjector, "_get_target_process_name", return_value="slack.exe"))
+            result = TextInjector.inject_with_status("dictated into slack", target_hwnd=100)
+
+        self.assertEqual(result.status, InjectionStatus.SENT_UNVERIFIED)
+        self.assertEqual(len(timers.timers), 1)
+        self.assertAlmostEqual(timers.timers[0].delay, 3.5, places=2)
+        with installed(board):
+            timers.fire(0)
+        self.assertEqual(board.text(), "slack user clip")
+        self.assertTrue(leases[0].closed)
+
+
 @unittest.skipUnless(sys.platform == "win32", "real Windows clipboard")
 class RealClipboardRestoreTests(unittest.TestCase):
     """Same scenarios on the real clipboard; the user's clipboard is put back afterwards."""
@@ -374,6 +531,37 @@ class RealClipboardRestoreTests(unittest.TestCase):
             self.assertTrue(self.wc.IsClipboardFormatAvailable(self.embed))
         finally:
             self.wc.CloseClipboard()
+
+    def test_real_delayed_render_receipt_restores_promptly(self):
+        self.put([(cs.CF_UNICODETEXT, text_bytes("FP real delayed"))])
+        t0 = time.monotonic()
+        result, keybd, _ = self.real_paste("dictated via delayed render")
+        self.assertEqual(result.status, InjectionStatus.SENT_UNVERIFIED)
+        self.assertTrue(pressed_ctrl_v(keybd))
+        # Reading CF_UNICODETEXT triggers Windows WM_RENDERFORMAT and receipt callback
+        self.assertEqual(cs.capture().text(), "dictated via delayed render")
+        restored = self.wait_for_restore("FP real delayed", timeout=3.0)
+        elapsed = time.monotonic() - t0
+        self.assertEqual(restored.text(), "FP real delayed")
+        self.assertLess(elapsed, 1.5, f"Expected quiet-period restore under 1.5s, took {elapsed:.2f}s")
+
+    def test_patched_safe_clipboard_copy_is_not_bypassed_by_delayed_render(self):
+        self.put([(cs.CF_UNICODETEXT, text_bytes("FP keep me"))])
+        with (
+            patch.object(TextInjector, "_resolve_verified_foreground", return_value=(True, 100, None)),
+            patch("engine.text_injector.target_has_higher_integrity", return_value=False),
+            patch.object(TextInjector, "_find_edit_control", return_value=100),
+            patch("engine.text_injector.win32gui.IsWindow", return_value=True),
+            patch("engine.text_injector.win32gui.GetForegroundWindow", return_value=100),
+            patch.object(TextInjector, "_safe_clipboard_copy", return_value=False),
+            patch.object(TextInjector, "inject_unicode_sendinput", return_value=True) as mock_unicode,
+            patch.object(cs, "stage_text_with_receipt") as mock_stage,
+        ):
+            res = TextInjector.inject_with_status("Fallback check", target_hwnd=100)
+        self.assertEqual(res.status, InjectionStatus.SENT_UNVERIFIED)
+        mock_stage.assert_not_called()
+        mock_unicode.assert_called_once_with("Fallback check", 100)
+        self.assertEqual(cs.capture().text(), "FP keep me")
 
 
 if __name__ == "__main__":
