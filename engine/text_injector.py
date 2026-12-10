@@ -52,6 +52,52 @@ class InjectionResult:
     def is_confirmed(self) -> bool:
         return self.status == InjectionStatus.CONFIRMED_INSERTED
 
+KEYEVENTF_KEYUP_FLAG = 0x0002
+KEYEVENTF_UNICODE_FLAG = 0x0004
+_VK_SHIFT = 0x10
+_VK_RETURN = 0x0D
+
+
+def build_typing_events(text: str, use_virtual_keys: bool = False, vk_scan=None) -> List[Tuple[int, int, int]]:
+    """Plan SendInput key events that type ``text`` as ``(vk, scan, flags)`` tuples.
+
+    Unicode mode sends every character as KEYEVENTF_UNICODE (VK_PACKET) input.
+    Virtual-key mode types each character the current layout can produce with its
+    real key, plus Shift when needed, because PSReadLine in a classic console drops
+    VK_PACKET input. Characters with no key, or that need Ctrl/Alt (AltGr), still
+    go through Unicode input. Newlines become Enter.
+    """
+    if vk_scan is None:
+        vk_scan = win32api.VkKeyScan if HAS_WIN32 else (lambda _ch: -1)
+    events: List[Tuple[int, int, int]] = []
+    for ch in text:
+        if ch == "\r":
+            continue
+        if ch == "\n":
+            events += [(_VK_RETURN, 0, 0), (_VK_RETURN, 0, KEYEVENTF_KEYUP_FLAG)]
+            continue
+        if use_virtual_keys:
+            try:
+                code = int(vk_scan(ch))
+            except Exception:
+                code = -1
+            mods = (code >> 8) & 0xFF if code >= 0 else 0xFF
+            vk = code & 0xFF if code >= 0 else 0
+            if code >= 0 and vk not in (0, 0xFF) and not mods & 0x06:
+                shift = bool(mods & 0x01)
+                if shift:
+                    events.append((_VK_SHIFT, 0, 0))
+                events += [(vk, 0, 0), (vk, 0, KEYEVENTF_KEYUP_FLAG)]
+                if shift:
+                    events.append((_VK_SHIFT, 0, KEYEVENTF_KEYUP_FLAG))
+                continue
+        encoded = ch.encode("utf-16-le")
+        for i in range(0, len(encoded), 2):
+            unit = int.from_bytes(encoded[i:i + 2], "little")
+            events += [(0, unit, KEYEVENTF_UNICODE_FLAG), (0, unit, KEYEVENTF_UNICODE_FLAG | KEYEVENTF_KEYUP_FLAG)]
+    return events
+
+
 class TextInjector:
     """
     High-reliability Windows text injector with authoritative truthfulness contracts.
@@ -747,7 +793,12 @@ class TextInjector:
                     error_message="Terminal text contains a newline. Copy Last and paste it manually.",
                     recovery_available=True,
                 )
-            if cls.inject_unicode_sendinput(text, target_hwnd):
+            classic_console = False
+            try:
+                classic_console = win32gui.GetClassName(target_hwnd).lower() == "consolewindowclass"
+            except Exception:
+                pass
+            if cls.inject_unicode_sendinput(text, target_hwnd, use_virtual_keys=classic_console):
                 return InjectionResult(
                     status=InjectionStatus.SENT_UNVERIFIED,
                     chars_sent=len(text), target_hwnd=target_hwnd,
@@ -948,10 +999,14 @@ class TextInjector:
                         ins_scan = win32api.MapVirtualKey(win32con.VK_INSERT, 0)
                     except Exception:
                         pass
+                    # Insert is an extended (navigation) key. Without the flag Windows
+                    # reads it as numpad Insert and, with Num Lock on, synthesizes a
+                    # Shift release, so terminals receive a bare Insert (ESC[2~).
+                    ext = win32con.KEYEVENTF_EXTENDEDKEY
                     win32api.keybd_event(win32con.VK_SHIFT, shift_scan, 0, extra)
-                    win32api.keybd_event(win32con.VK_INSERT, ins_scan, 0, extra)
+                    win32api.keybd_event(win32con.VK_INSERT, ins_scan, ext, extra)
                     time.sleep(key_dwell_sec)
-                    win32api.keybd_event(win32con.VK_INSERT, ins_scan, win32con.KEYEVENTF_KEYUP, extra)
+                    win32api.keybd_event(win32con.VK_INSERT, ins_scan, ext | win32con.KEYEVENTF_KEYUP, extra)
                     win32api.keybd_event(win32con.VK_SHIFT, shift_scan, win32con.KEYEVENTF_KEYUP, extra)
                 else:
                     v_scan = 0
@@ -1180,7 +1235,7 @@ class TextInjector:
         return cls.inject_with_status(text, target_hwnd, preserve_clipboard=preserve_clipboard)
 
     @classmethod
-    def inject_unicode_sendinput(cls, text: str, target_hwnd: Optional[int] = None) -> bool:
+    def inject_unicode_sendinput(cls, text: str, target_hwnd: Optional[int] = None, use_virtual_keys: bool = False) -> bool:
         """
         Direct-typing fallback via Windows SendInput with KEYEVENTF_UNICODE.
         Bypasses the system clipboard entirely and types characters directly into the target control.
@@ -1251,35 +1306,19 @@ class TextInjector:
                 _anonymous_ = ('_input',)
                 _fields_ = [('type', wintypes.DWORD), ('_input', _INPUT)]
 
-            KEYEVENTF_KEYUP = 0x0002
-            KEYEVENTF_UNICODE = 0x0004
-            VK_RETURN = 0x0D
-
+            if use_virtual_keys and not cls._wait_for_physical_modifiers_release(timeout_sec=0.25):
+                # A held Ctrl/Alt would turn typed letters into shortcuts (Ctrl+C
+                # interrupts a shell). Unicode input is unaffected by modifiers.
+                use_virtual_keys = False
+            plan = build_typing_events(text, use_virtual_keys=use_virtual_keys)
             inputs = []
-            for ch in text:
-                if ch == '\r':
-                    continue
-                if ch == '\n':
-                    inp_down = INPUT(type=1)
-                    inp_down.ki.wVk = VK_RETURN
-                    inp_up = INPUT(type=1)
-                    inp_up.ki.wVk = VK_RETURN
-                    inp_up.ki.dwFlags = KEYEVENTF_KEYUP
-                    inputs.extend([inp_down, inp_up])
-                else:
-                    # KEYBDINPUT.wScan is a UTF-16 code unit. Astral Unicode
-                    # characters need a surrogate pair, not a truncated code point.
-                    encoded = ch.encode("utf-16-le")
-                    code_units = [int.from_bytes(encoded[i:i + 2], "little")
-                                  for i in range(0, len(encoded), 2)]
-                    for code in code_units:
-                        inp_down = INPUT(type=1)
-                        inp_down.ki.wScan = code
-                        inp_down.ki.dwFlags = KEYEVENTF_UNICODE
-                        inp_up = INPUT(type=1)
-                        inp_up.ki.wScan = code
-                        inp_up.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
-                        inputs.extend([inp_down, inp_up])
+            for vk, scan, flags in plan:
+                inp = INPUT(type=1)
+                inp.ki.wVk = vk
+                inp.ki.wScan = scan if flags & KEYEVENTF_UNICODE_FLAG else (user32.MapVirtualKeyW(vk, 0) if vk else 0)
+                inp.ki.dwFlags = flags
+                inp.ki.dwExtraInfo = cls.FLOWPILOT_SYNTHETIC_EXTRA_INFO
+                inputs.append(inp)
 
             if not inputs:
                 return True
@@ -1293,7 +1332,8 @@ class TextInjector:
                 return False
             sent = user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
             cls.last_injected_text = text
-            print(f"[Injector] Successfully sent {sent // 2} Unicode keystrokes directly to target window.")
+            mode = "virtual-key" if use_virtual_keys else "Unicode"
+            print(f"[Injector] Successfully typed {len(text)} characters ({mode} input) directly to target window.")
             return sent == len(inputs)
         except Exception as e:
             print(f"[Injector Error] SendInput Unicode typing failed: {e}")

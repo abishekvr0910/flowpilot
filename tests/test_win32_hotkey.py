@@ -347,6 +347,47 @@ def test_win32_hotkey_service_stop_and_restart_rearms_dispatch():
     assert calls == ["cb1", "cb2"]
 
 
+
+def test_ll_hook_uses_the_win32_injected_flag_not_the_extended_flag():
+    """KBDLLHOOKSTRUCT.flags: LLKHF_EXTENDED = 0x01, LLKHF_INJECTED = 0x10 (winuser.h).
+
+    The hook must pass injected events through (FlowPilot's own paste and typing,
+    automation, remote desktop) and must still handle a physical press of an
+    extended key (numpad Enter carries the extended flag).
+    """
+    win32_extended, win32_injected = 0x01, 0x10
+    service = Win32HotkeyService()
+    presses = []
+    f9 = service.register("F9", lambda: presses.append("F9"), suppress=True)
+    ins = service.register("Ctrl+Enter", lambda: presses.append("Ctrl+NumpadEnter"), suppress=True)
+    service._hotkeys[f9]["registered"] = True
+    service._hotkeys[ins]["registered"] = True
+
+    fake_user32 = MagicMock()
+    ctrl_down = {"held": False}
+    fake_user32.GetAsyncKeyState.side_effect = lambda vk: 0x8000 if (vk == 0x11 and ctrl_down["held"]) else 0
+    fake_user32.CallNextHookEx.return_value = 0
+    service._user32 = fake_user32
+    hook_proc = service._create_hook_proc()
+
+    def press(vk, flags):
+        kb = KBDLLHOOKSTRUCT(vkCode=vk, scanCode=0, flags=flags, time=0, dwExtraInfo=0)
+        result = hook_proc(HC_ACTION, WM_KEYDOWN, ctypes.addressof(kb))
+        hook_proc(HC_ACTION, WM_KEYUP, ctypes.addressof(kb))
+        return result
+
+    assert press(0x78, win32_injected) == 0, "injected F9 must pass through"
+    assert press(0x78, 0) == 1, "physical F9 must be handled"
+    ctrl_down["held"] = True
+    assert press(0x0D, win32_extended) == 1, "physical numpad Enter (extended) must be handled"
+    ctrl_down["held"] = False
+    deadline = time.monotonic() + 2.0
+    while len(presses) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert presses == ["F9", "Ctrl+NumpadEnter"], presses
+    service._dispatcher.stop()
+
+
 if __name__ == "__main__":
     test_parse_hotkey_string()
     test_hotkey_service_lifecycle_and_dispatch()
@@ -357,3 +398,4 @@ if __name__ == "__main__":
     test_serial_dispatcher_stop_rejects_and_invalidates_queued_callbacks()
     test_serial_dispatcher_stop_timeout_then_reset_prevents_overlapping_workers()
     test_win32_hotkey_service_stop_and_restart_rearms_dispatch()
+    test_ll_hook_uses_the_win32_injected_flag_not_the_extended_flag()

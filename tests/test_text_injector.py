@@ -345,6 +345,12 @@ def test_terminal_shift_insert_routing():
         assert win32con.VK_SHIFT in called_vks
         assert win32con.VK_INSERT in called_vks
         assert win32con.VK_CONTROL not in called_vks
+        # Insert must be the extended (navigation) key. Without the flag Windows
+        # treats it as numpad Insert; with Num Lock on it then drops Shift, and
+        # mintty receives a bare Insert (ESC[2~) instead of pasting.
+        insert_flags = [call[0][2] for call in mock_keybd.call_args_list if call[0][0] == win32con.VK_INSERT]
+        assert len(insert_flags) == 2
+        assert all(flags & win32con.KEYEVENTF_EXTENDEDKEY for flags in insert_flags), insert_flags
 
     _reset_clipboard_state()
     board2 = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes("Prior clip"))])
@@ -385,7 +391,10 @@ def test_console_hosts_use_direct_unicode_without_clipboard():
              patch.object(TextInjector, 'inject_unicode_sendinput', return_value=True) as unicode_send:
             result = TextInjector.inject_with_status('echo hello', target_hwnd=500)
             assert result.status == InjectionStatus.SENT_UNVERIFIED
-            unicode_send.assert_called_once_with('echo hello', 500)
+            # PSReadLine in a classic console drops VK_PACKET input, so classic
+            # consoles type with real keys; Windows Terminal keeps Unicode input.
+            unicode_send.assert_called_once_with(
+                'echo hello', 500, use_virtual_keys=(window_class == 'ConsoleWindowClass'))
             clipboard_copy.assert_not_called()
 
             newline_result = TextInjector.inject_with_status('echo hello\n', target_hwnd=500)
@@ -400,6 +409,50 @@ def test_console_hosts_use_direct_unicode_without_clipboard():
             assert uncertain_result.recovery_available is True
             assert TextInjector.last_injected_text == 'echo uncertain'
             clipboard_copy.assert_not_called()
+
+def _us_layout(ch):
+    """VkKeyScan stand-in for a US layout: low byte VK, high byte 1=Shift 2=Ctrl 4=Alt."""
+    if ch.isalpha() and ch.isascii():
+        return ord(ch.upper()) | (0x100 if ch.isupper() else 0)
+    table = {" ": 0x20, "'": 0xDE, ",": 0xBC, ".": 0xBE, "?": 0x1BF, "@": 0x132, "€": 0x645}
+    return table.get(ch, -1)
+
+
+def test_typing_events_use_real_keys_in_classic_consoles():
+    from engine.text_injector import KEYEVENTF_UNICODE_FLAG, build_typing_events
+
+    events = build_typing_events("It's OK?", use_virtual_keys=True, vk_scan=_us_layout)
+    assert all(not flags & KEYEVENTF_UNICODE_FLAG for _vk, _scan, flags in events)
+    shift_downs = [e for e in events if e[0] == 0x10 and not e[2] & 0x0002]
+    assert len(shift_downs) == 4  # I, O, K and ?
+    assert (0xDE, 0, 0) in events  # apostrophe on its own key, no Shift
+
+    # No key on this layout (é) or AltGr needed (€): fall back to Unicode input.
+    mixed = build_typing_events("café €", use_virtual_keys=True, vk_scan=_us_layout)
+    unicode_chars = [scan for _vk, scan, flags in mixed if flags == KEYEVENTF_UNICODE_FLAG]
+    assert unicode_chars == [ord("é"), ord("€")]
+
+
+def test_typing_events_default_to_unicode():
+    from engine.text_injector import KEYEVENTF_UNICODE_FLAG, build_typing_events
+
+    events = build_typing_events("Hi அ", use_virtual_keys=False, vk_scan=_us_layout)
+    assert all(flags & KEYEVENTF_UNICODE_FLAG for _vk, _scan, flags in events)
+    assert [scan for _vk, scan, flags in events if not flags & 0x0002] == [ord("H"), ord("i"), ord(" "), ord("அ")]
+
+
+def test_held_modifier_forces_unicode_typing():
+    """A still-held Ctrl would turn typed letters into shortcuts (Ctrl+C interrupts a shell)."""
+    with patch.object(TextInjector, '_get_target_process_name', return_value="powershell.exe"), \
+         patch('engine.text_injector.win32gui.IsWindow', return_value=False), \
+         patch.object(TextInjector, '_resolve_verified_foreground', return_value=(True, 500, None)), \
+         patch('engine.text_injector.target_has_higher_integrity', return_value=False), \
+         patch.object(TextInjector, '_is_password_target', return_value=(False, "")), \
+         patch.object(TextInjector, '_wait_for_physical_modifiers_release', return_value=False), \
+         patch('engine.text_injector.build_typing_events', return_value=[]) as plan:
+        assert TextInjector.inject_unicode_sendinput("dir", 500, use_virtual_keys=True) is True
+        assert plan.call_args.kwargs["use_virtual_keys"] is False
+
 
 def test_terminal_dual_mode_routing():
     """Verify terminal dual-mode injector chooses direct typing or clipboard paste correctly."""
