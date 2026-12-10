@@ -311,6 +311,51 @@ def test_developer_spoken_operators_and_factguard():
     res_prose_eq = wi.polish("that equals equals ten", mode="polished", style="professional")
     assert res_prose_eq["text"] == "That equals ten.", res_prose_eq
 
+    # Spoken PascalCase and CLI 'dash dash' flag formatting in code styles
+    res_pascal = wi.polish("pascal case audio input device", mode="polished", style="developer")
+    assert res_pascal["text"] == "AudioInputDevice", res_pascal
+
+    res_dev_flag = wi.polish("git commit dash dash amend", mode="polished", style="developer")
+    assert res_dev_flag["text"] == "Git commit --amend", res_dev_flag
+
+    terminal_flag_cases = [
+        ("git commit dash dash amend", "git commit --amend"),
+        ("git commit dash dash no verify", "git commit --no-verify"),
+        ("pytest dash dash dry run and check", "pytest --dry-run and check"),
+        ("run dash dash limit 10", "run --limit 10"),
+        ("pytest dash dash verbose dash dash quiet", "pytest --verbose --quiet"),
+    ]
+    for spoken, expected in terminal_flag_cases:
+        res_t = wi.polish(spoken, mode="polished", style="terminal")
+        assert res_t["text"] == expected, f"Expected {expected!r} for {spoken!r}, got {res_t['text']!r}"
+
+    # Prose styles must still collapse accidental 'dash dash' stutters without CLI rewriting
+    # (Note: 'make' is in KNOWN_COMMANDS so _finalize_punctuation intentionally omits a trailing period.)
+    res_prose_dash = wi.polish("make a dash dash for it", mode="polished", style="professional")
+    assert res_prose_dash["text"] == "Make a dash for it", res_prose_dash
+
+    # Active-window snake_case & UPPER_SNAKE_CASE restoration with article, min-length, and URL guards
+    ctx_vocab = ["resolve_audio_input", "MAX_UPLOAD_BYTES", "a_b"]
+    res_ctx_snake = wi.polish("call resolve audio input", mode="polished", style="developer", context_vocabulary=ctx_vocab)
+    assert "resolve_audio_input" in res_ctx_snake["text"], res_ctx_snake
+
+    res_ctx_article = wi.polish("use the resolve audio input", mode="polished", style="developer", context_vocabulary=ctx_vocab)
+    assert "the resolve audio input" in res_ctx_article["text"], res_ctx_article
+
+    res_ctx_upper = wi.polish("increase max upload bytes to 25", mode="polished", style="developer", context_vocabulary=ctx_vocab)
+    assert "MAX_UPLOAD_BYTES" in res_ctx_upper["text"] and "25" in res_ctx_upper["text"], res_ctx_upper
+
+    res_ctx_short = wi.polish("check a b", mode="polished", style="developer", context_vocabulary=ctx_vocab)
+    assert "a_b" not in res_ctx_short["text"], res_ctx_short
+
+    res_ctx_url = wi.polish(
+        "open https://example.com/Resolve_Audio_Input",
+        mode="polished",
+        style="developer",
+        context_vocabulary=["ResolveAudioInput", "resolve_audio_input"],
+    )
+    assert "https://example.com/Resolve_Audio_Input" in res_ctx_url["text"], res_ctx_url
+
     print("[RESULT] Spoken Developer Operators & FactGuard PASSED 100%.")
 
 

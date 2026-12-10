@@ -857,8 +857,8 @@ class WritingIntelligence:
             text = re.sub(r"(?i)(?<=\w)\s*,?\s*like,\s*(?=\w)", " ", text)
             text = re.sub(r"(?i)\b(you know|I mean)\b[,]?\s*", "", text)
 
-        # Preserve spoken "equals equals equals" in code styles so stutter/loop cleanup
-        # doesn't strip it before operator formatting converts it into '==='.
+        # Preserve spoken "equals equals equals" and "dash dash" in code styles so
+        # stutter/loop cleanup doesn't strip them before operator/flag formatting.
         triple_eq_sentinel: Optional[str] = None
         if preserve_triple_equals and re.search(r"(?i)\bequals\s+equals\s+equals\b", text):
             candidate = "__FP_TRIPLE_EQUALS__"
@@ -866,6 +866,14 @@ class WritingIntelligence:
                 candidate = f"_{candidate}_"
             triple_eq_sentinel = candidate
             text = re.sub(r"(?i)\bequals\s+equals\s+equals\b", triple_eq_sentinel, text)
+
+        double_dash_sentinel: Optional[str] = None
+        if preserve_triple_equals and re.search(r"(?i)\bdash\s+dash\b", text):
+            candidate = "__FP_DOUBLE_DASH__"
+            while candidate in text:
+                candidate = f"_{candidate}_"
+            double_dash_sentinel = candidate
+            text = re.sub(r"(?i)\bdash\s+dash\b", double_dash_sentinel, text)
 
         # 3. Remove stuttered duplicate words
         # In French, 'nous nous' and 'vous vous' are reflexive verbs ('nous nous sommes')
@@ -894,6 +902,8 @@ class WritingIntelligence:
 
         if triple_eq_sentinel is not None:
             text = text.replace(triple_eq_sentinel, "equals equals equals")
+        if double_dash_sentinel is not None:
+            text = text.replace(double_dash_sentinel, "dash dash")
 
         text = re.sub(r"[^\S\r\n]+", " ", text).strip()
         return text, (text != original)
@@ -1044,7 +1054,7 @@ class WritingIntelligence:
 
     def _format_code_identifiers(self, text: str) -> Tuple[str, List[str]]:
         changes = []
-        op_boundary = r"\s+(?:and|or|then|snake case|kebab case)\b|\s*(?:->|=>|:=|::|===|!=|\?\?|&&|\|\|)|[,\.\?!]|$"
+        op_boundary = r"\s+(?:and|or|then|pascal case|snake case|kebab case|dash dash)\b|\s*(?:->|=>|:=|::|===|!=|\?\?|&&|\|\|)|[,\.\?!]|$"
 
         # camel case <words>
         def camel_rep(m):
@@ -1061,6 +1071,22 @@ class WritingIntelligence:
             text
         )
 
+        # pascal case <words>
+        def pascal_rep(m):
+            words = m.group(1).strip().split()
+            if not words:
+                return ""
+            res = "".join(w.capitalize() for w in words)
+            changes.append(f"Formatted PascalCase: {res}")
+            return res
+
+        pascal_boundary = r"\s+(?:and|or|then|camel case|snake case|kebab case|dash dash)\b|\s*(?:->|=>|:=|::|===|!=|\?\?|&&|\|\|)|[,\.\?!]|$"
+        text = re.sub(
+            rf"(?i)\bpascal case\s+([a-zA-Z0-9]+(?:\s+[a-zA-Z0-9]+)*?)(?={pascal_boundary})",
+            pascal_rep,
+            text
+        )
+
         # snake case <words>
         def snake_rep(m):
             words = m.group(1).strip().split()
@@ -1068,7 +1094,7 @@ class WritingIntelligence:
             changes.append(f"Formatted snake_case: {res}")
             return res
 
-        snake_boundary = r"\s+(?:and|or|then|camel case|kebab case)\b|\s*(?:->|=>|:=|::|===|!=|\?\?|&&|\|\|)|[,\.\?!]|$"
+        snake_boundary = r"\s+(?:and|or|then|camel case|pascal case|kebab case|dash dash)\b|\s*(?:->|=>|:=|::|===|!=|\?\?|&&|\|\|)|[,\.\?!]|$"
         text = re.sub(
             rf"(?i)\bsnake case\s+([a-zA-Z0-9]+(?:\s+[a-zA-Z0-9]+)*?)(?={snake_boundary})",
             snake_rep,
@@ -1082,12 +1108,24 @@ class WritingIntelligence:
             changes.append(f"Formatted kebab-case: {res}")
             return res
 
-        kebab_boundary = r"\s+(?:and|or|then|camel case|snake case)\b|\s*(?:->|=>|:=|::|===|!=|\?\?|&&|\|\|)|[,\.\?!]|$"
+        kebab_boundary = r"\s+(?:and|or|then|camel case|pascal case|snake case|dash dash)\b|\s*(?:->|=>|:=|::|===|!=|\?\?|&&|\|\|)|[,\.\?!]|$"
         text = re.sub(
             rf"(?i)\bkebab case\s+([a-zA-Z0-9]+(?:\s+[a-zA-Z0-9]+)*?)(?={kebab_boundary})",
             kebab_rep,
             text
         )
+
+        # dash dash <1..3 words> -> --kebab-flag
+        flag_word = r"(?!(?:and|or|then|with|to|from|in|on|at|for|is|are|the|a|an|camel|pascal|snake|kebab|dash)\b)[a-zA-Z][a-zA-Z0-9]*"
+        flag_pat = rf"(?i)\bdash\s+dash\s+({flag_word}(?:\s+{flag_word}){{0,2}})\b"
+
+        def flag_rep(m):
+            words = m.group(1).strip().split()
+            res = "--" + "-".join(w.lower() for w in words)
+            changes.append(f"Formatted CLI flag: {res}")
+            return res
+
+        text = re.sub(flag_pat, flag_rep, text)
 
         return text, changes
 
@@ -1120,36 +1158,64 @@ class WritingIntelligence:
         return "".join(out_parts)
 
     def _apply_context_vocabulary(self, text: str, context_vocabulary: List[str]) -> Tuple[str, List[str]]:
-        """Restores exact identifier casing and spoken multi-word CamelCase symbols harvested from the active window."""
+        """Restores exact identifier casing and spoken multi-word symbols harvested from the active window."""
         changes: List[str] = []
-        for sym in context_vocabulary:
-            if not sym or len(sym) < 3:
+        segments = re.split(r"(?i)(https?://[^\s]+)", text)
+        out_segments: List[str] = []
+        for idx, seg in enumerate(segments):
+            if idx % 2 == 1:
+                out_segments.append(seg)
                 continue
-            # 1. Exact single-token casing restoration
-            single_pat = rf"\b{re.escape(sym)}\b"
-            if re.search(single_pat, text, flags=re.IGNORECASE):
-                new_text = re.sub(single_pat, sym, text, flags=re.IGNORECASE)
-                if new_text != text:
-                    changes.append(f"Restored context symbol: {sym}")
-                    text = new_text
+            for sym in context_vocabulary:
+                if not sym or len(sym) < 3:
+                    continue
+                # 1. Exact single-token casing restoration
+                single_pat = rf"\b{re.escape(sym)}\b"
+                if re.search(single_pat, seg, flags=re.IGNORECASE):
+                    new_seg = re.sub(single_pat, sym, seg, flags=re.IGNORECASE)
+                    if new_seg != seg:
+                        changes.append(f"Restored context symbol: {sym}")
+                        seg = new_seg
 
-            # 2. Spoken multi-word restoration for CamelCase / PascalCase identifiers (e.g., "onnx asr harness" -> "OnnxASRHarness")
-            if "_" not in sym and any(ch.isupper() for ch in sym[1:]):
-                parts = re.findall(r"[A-Z]+(?=[A-Z][a-z]|\d|$)|[A-Z]?[a-z]+|\d+", sym)
-                if 2 <= len(parts) <= 5:
-                    spoken_seq = r"\s+".join(re.escape(p) for p in parts)
-                    multi_pat = rf"(?:(\b(?:the|a|an)\s+))?\b({spoken_seq})\b"
-                    if re.search(multi_pat, text, flags=re.IGNORECASE):
-                        new_text = re.sub(
-                            multi_pat,
-                            lambda m, target=sym: m.group(0) if m.group(1) else target,
-                            text,
-                            flags=re.IGNORECASE,
-                        )
-                        if new_text != text:
-                            changes.append(f"Formatted spoken context symbol: {sym}")
-                            text = new_text
-        return text, changes
+                # 2. Spoken multi-word restoration for CamelCase / PascalCase identifiers (e.g., "onnx asr harness" -> "OnnxASRHarness")
+                if "_" not in sym and any(ch.isupper() for ch in sym[1:]):
+                    parts = re.findall(r"[A-Z]+(?=[A-Z][a-z]|\d|$)|[A-Z]?[a-z]+|\d+", sym)
+                    if 2 <= len(parts) <= 5:
+                        spoken_seq = r"\s+".join(re.escape(p) for p in parts)
+                        multi_pat = rf"(?:(\b(?:the|a|an)\s+))?\b({spoken_seq})\b"
+                        if re.search(multi_pat, seg, flags=re.IGNORECASE):
+                            new_seg = re.sub(
+                                multi_pat,
+                                lambda m, target=sym: m.group(0) if m.group(1) else target,
+                                seg,
+                                flags=re.IGNORECASE,
+                            )
+                            if new_seg != seg:
+                                changes.append(f"Formatted spoken context symbol: {sym}")
+                                seg = new_seg
+                # 3. Spoken multi-word restoration for snake_case and UPPER_SNAKE_CASE symbols
+                elif "_" in sym:
+                    parts = [p for p in sym.split("_") if p]
+                    if (
+                        2 <= len(parts) <= 5
+                        and all(p.isalnum() for p in parts)
+                        and sum(len(p) for p in parts) >= 6
+                        and any(len(p) >= 3 for p in parts)
+                    ):
+                        spoken_seq = r"\s+".join(re.escape(p) for p in parts)
+                        multi_pat = rf"(?:(\b(?:the|a|an)\s+))?\b({spoken_seq})\b"
+                        if re.search(multi_pat, seg, flags=re.IGNORECASE):
+                            new_seg = re.sub(
+                                multi_pat,
+                                lambda m, target=sym: m.group(0) if m.group(1) else target,
+                                seg,
+                                flags=re.IGNORECASE,
+                            )
+                            if new_seg != seg:
+                                changes.append(f"Formatted spoken context symbol: {sym}")
+                                seg = new_seg
+            out_segments.append(seg)
+        return "".join(out_segments), changes
 
     def _format_spoken_lists(self, text: str) -> Tuple[str, bool]:
         ordinals = [
