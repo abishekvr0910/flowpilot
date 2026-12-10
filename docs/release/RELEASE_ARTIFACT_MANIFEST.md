@@ -4,7 +4,23 @@ Publication status checked 2026-11-14. The latest published application release 
 
 The 3.2.x entries below are local build records, not published GitHub releases. The `v3.2.3` record reflects the local rebuild from `1bd9337`, which passed the interactive Windows desktop gate but is not yet code signed or published; earlier 3.2.0–3.2.2 entries are prior local build records whose binary bytes were not revalidated. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
 
-## Local build record: v3.2.3, Windows x64 (unpublished candidate — 2026-11-30 rebuild)
+## Local build record: v3.2.3, Windows x64 (unpublished candidate — 2026-12-10 rebuild at `af0c040`)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source | `feat/v323-runtime-fixes-and-release` at `af0c040` (clean tree): STT checkpoint fixes, theme overlay with Corner Cat, repository cleanup, installer-packager argument fix |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`287,523,879` bytes, `554` members, `94` notice files, CRC passed) |
+| Portable ZIP SHA-256 | `7F3DFB0C663CDEBD20CCCE3B2D0C36B67C3797616EBAAAD95E5F4B82D5B383E1` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`231,876,038` bytes / `221.13 MB`) |
+| Installer SHA-256 | `9483454CCA3A4A749F42CC6CBAADAD81E720C33C575CF397EE55BB7C22266BA9` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,688,389` bytes, `FileVersion` `3.2.3.0`) |
+| Packaged EXE SHA-256 | `CA5B4FD6C61D76F7FCCC6C9B5ED24452DC94B6B2BB3AAC5E52E7598908939B8E` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`; no code-signing certificate on the build host). See [code signing](CODE_SIGNING.md). |
+| Observed verification | Frozen `FlowPilot.exe --self-test` passed (0.77 s transcription). Interactive `--require-all` desktop gate: first run `81/83` (two Notepad delivery suites returned `SENT_UNVERIFIED` while the desktop was in active use); both suites passed on their own, and the rerun with a foreground recorder passed **`83 total, 83 passed, 0 skipped, 0 failed`** (`210.50s`). Installed over v3.1.1 with `/VERYSILENT`; the installed `FlowPilot.exe` hash matches the bundle above and reports `3.2.3.0`. |
+| Still open | Manual 7-app check ([ledger](../testing/SEVEN_APP_CHECK_v3.2.3.md)), paired Wispr Flow run, code signing, PR approval. |
+
+## Local build record: v3.2.3, Windows x64 (superseded 2026-11-30 rebuild)
 
 | Item | Value |
 | --- | --- |

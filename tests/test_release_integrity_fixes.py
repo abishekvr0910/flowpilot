@@ -441,6 +441,29 @@ def test_installer_help_exits_without_compiling():
     assert exited.value.code == 0
     assert "usage" in out.getvalue().lower()
 
+
+def test_signing_preflight_reports_missing_tools_and_certificate():
+    """The preflight must say NOT READY, with reasons, on an unprepared machine."""
+    from scripts import signing_preflight
+
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("FLOWPILOT_SIGN_")}
+    with patch.dict(os.environ, clean, clear=True), \
+            patch.object(signing_preflight, "find_signtool", return_value=None), \
+            patch.object(signing_preflight, "code_signing_certificates", return_value=[]), \
+            redirect_stdout(io.StringIO()):
+        problems = signing_preflight.check()
+        assert signing_preflight.main() == 1
+    assert any("Windows SDK" in p for p in problems)
+    assert any("FLOWPILOT_SIGN_THUMBPRINT" in p for p in problems)
+    assert any("No code-signing certificate" in p for p in problems)
+
+    with patch.dict(os.environ, {**clean, "FLOWPILOT_SIGN_THUMBPRINT": "AB CD"}, clear=True), \
+            patch.object(signing_preflight, "find_signtool", return_value=Path("signtool.exe")), \
+            patch.object(signing_preflight, "code_signing_certificates",
+                         return_value=[("ABCD", "CN=Example", "2027-01-01", True)]), \
+            redirect_stdout(io.StringIO()):
+        assert signing_preflight.check() == []
+
 if __name__ == "__main__":
     test_injector_process_detection_is_live()
     test_failed_config_write_keeps_last_good_file()
@@ -461,4 +484,5 @@ if __name__ == "__main__":
     test_release_notices_exist_in_a_fresh_checkout()
     test_installer_ships_third_party_notices()
     test_installer_help_exits_without_compiling()
+    test_signing_preflight_reports_missing_tools_and_certificate()
     print("[RESULT] Release integrity regression guards PASSED.")

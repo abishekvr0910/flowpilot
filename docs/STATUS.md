@@ -1,5 +1,21 @@
 # FlowPilot project status
 
+## Delta Update (Verified 2026-12-10, rebuild and install)
+
+- **Rebuilt from `af0c040`:** `FlowPilot.exe` `CA5B4FD6…`, ZIP `7F3DFB0C…`, Setup `9483454C…`
+  (unsigned pilot). Hashes are in the [release manifest](release/RELEASE_ARTIFACT_MANIFEST.md).
+- **Desktop gate `--require-all`: 83/83** on the rerun. The first run was 81/83: two Notepad
+  delivery suites reported `SENT_UNVERIFIED` while the desktop was in use, and both passed
+  on their own.
+- **Installed** over v3.1.1 on the release laptop. The installed exe matches the build.
+- **Tooling fix:** `scripts/package_installer.py` used to compile the installer even when given
+  `--help`; it now parses its arguments first.
+- **Code signing prepared:** [runbook](release/CODE_SIGNING.md) and
+  `scripts/signing_preflight.py`. `signtool` is present; a certificate is the only missing
+  piece.
+- **Open:** the [7-app manual check](testing/SEVEN_APP_CHECK_v3.2.3.md), the paired Wispr
+  Flow run, signing, and PR approval.
+
 ## Delta Update (Verified 2026-12-10, red/blue audit)
 
 Full report: [2026-12-10 red/blue audit](reviews/2026-12-10-red-blue-audit.md).
