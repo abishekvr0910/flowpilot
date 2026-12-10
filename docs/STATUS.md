@@ -1,5 +1,25 @@
 # FlowPilot project status
 
+## Delta Update (Verified 2026-12-10, red/blue audit)
+
+Full report: [2026-12-10 red/blue audit](reviews/2026-12-10-red-blue-audit.md).
+
+- **Fixed: invented words in dictation.** The streaming prefix checkpoint could split
+  inside leading silence. Whisper decoded the silence as "Okay." / "The" and prepended
+  it. Checkpoints now need ≥ 0.4 s of voiced audio.
+- **Fixed: checkpoint finalization accuracy.** On 10 EN clips × 3 lead-ins (base,
+  CPU), checkpoint + tail averaged 20.6% WER against 13.8% for one full decode, at
+  the same stop-time cost (702 vs 697 ms p50). Recordings that fit one 30 s Whisper
+  window now finalize with a full decode. Recordings over 30 s are unchanged and
+  unmeasured.
+- **Live confirmation:** before the fix, 2 of 4 real-audio runs delivered unspoken
+  words. After it, 3 of 3 delivered exactly "No one else could claim that.", with 9/9
+  checks each.
+- **Held under attack:** the local API (new `tests/test_api_attack_surface.py`, 17
+  cases, mutation-checked), on-disk privacy, and model hash pinning.
+- **Open:** the 2026-12-09 full-desktop screenshots already pushed to the public repo
+  (owner decision), and the tabbed-Notepad harness leak.
+
 ## Delta Update (Verified 2026-12-10, Corner Cat)
 
 - **Overlay phase 2 is finished.** Corner Cat is registered (`BUILTIN_CHARACTERS`) and ships as

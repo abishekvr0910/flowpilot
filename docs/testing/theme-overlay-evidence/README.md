@@ -130,7 +130,7 @@ open.
   above: four leftover test Notepad processes from earlier runs were reusing one window.
   It passed once those were closed.
 
-**Finding outside the overlay, open.** In two of the four live runs, Whisper put words
+**Finding outside the overlay — fixed the same day** (see [the red/blue audit](../../reviews/2026-12-10-red-blue-audit.md); runs `210922`, `210942` and `211003` delivered the exact clip text 3/3). In two of the four live runs, Whisper put words
 in front of the clip's words that the clip doesn't contain: run `203217` delivered
 "Okay. No one else…" and run `203321` delivered "You can see the No one else could
 claim that.". The caption frames show this, and the overlay only replays delivered

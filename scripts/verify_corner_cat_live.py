@@ -113,6 +113,7 @@ class Watch:
         self._start = time.monotonic()
         self.states: list[str] = []
         self.hop_grants: list[tuple[str, bool]] = []
+        self.delivered: list[str] = []
         instance.bridge.state_changed.connect(self._on_state)
         behavior = instance.theme_overlay.behavior
         original = behavior.on_final
@@ -128,6 +129,8 @@ class Watch:
         state = str(payload.get("state", ""))
         if state != "audio_level":
             self.states.append(state)
+        if state in ("pasted", "success", "unverified") and payload.get("text"):
+            self.delivered.append(str(payload["text"]))
 
     def sample(self) -> None:
         hwnd = win32gui.GetForegroundWindow()
@@ -161,6 +164,22 @@ class Watch:
                 return "idle"
             time.sleep(0.01)
         return "timeout"
+
+
+def _words(text: str) -> list[str]:
+    return [w.strip(".,!?;:\"'").lower() for w in str(text).split() if w.strip(".,!?;:\"'")]
+
+
+def clip_reference(clip: Path) -> str:
+    """Reference transcript for a corpus clip, from the real-voice manifest."""
+    manifest = ROOT / "docs" / "evaluation" / "EN_HI_TA_ML_REAL_VOICE_MANIFEST.json"
+    try:
+        for item in json.loads(manifest.read_text(encoding="utf-8")):
+            if Path(item.get("audio_file", "")).name == clip.name:
+                return str(item.get("formatted_reference", ""))
+    except (OSError, ValueError):
+        pass
+    return ""
 
 
 def dictate(instance, watch: Watch, clip: Path | None, silent_ms: float = 2500.0) -> dict:
@@ -268,6 +287,13 @@ def main() -> int:
         record("spoken utterance reaches Notepad",
                spoken["end_state"] in ("pasted", "success", "unverified") and delivered,
                f"end_state={spoken['end_state']}, states={spoken['states']}, buffer={buffer.strip()[:120]!r}")
+
+        reference = clip_reference(clip)
+        delivered_text = watch.delivered[-1] if watch.delivered else ""
+        unspoken = [w for w in _words(delivered_text) if w not in set(_words(reference))]
+        record("delivered text holds no words the speaker did not say",
+               bool(reference) and bool(delivered_text) and not unspoken,
+               f"delivered={delivered_text!r}, reference={reference!r}, unspoken={unspoken}")
 
         grants = watch.hop_grants[hops_before:]
         record("exactly one hop for the spoken utterance",
