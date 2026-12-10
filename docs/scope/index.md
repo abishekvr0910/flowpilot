@@ -48,7 +48,7 @@ FlowPilot is a Windows-first, 100% offline dictation and private writing tool. F
 - [Companions](companions.md): the native pet, the next visibility slice, original character polish, and later context work.
 - [Release and trust](release.md): privacy and local API boundaries, the RC8 pilot prerelease, and the evidence needed before general release.
 - [Competitive validation](competitive.md): a fair comparison of useful text, delivery, correction effort, and user preference.
-- [Character platform strategy](FLOWPILOT_CHARACTER_PLATFORM_STRATEGY.md): market data, the unclaimed theme-pack category, the character rights position, and the phased sequence beneath [the shareable overlay handoff](FLOWPILOT_SHAREABLE_OVERLAY_HANDOFF.md).
+- [Character platform strategy](FLOWPILOT_CHARACTER_PLATFORM_STRATEGY.md): market data, the unclaimed theme-pack category, the character rights position, and the phased build sequence for the theme overlay.
 
 ## Order and boundaries
 
