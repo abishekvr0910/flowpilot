@@ -659,7 +659,7 @@ class STTEngine:
             else:
                 whisper_lang = None if (language == "auto" or not language) else language
 
-            # Default beam_size=1 (greedy search) provides ~2x speedup on CPU while preserving accuracy
+            # Greedy decoding favors latency. Wider beams compare alternative word sequences.
             beam_size = self.config.get("beam_size", 1)
             # Pre-gated dictation audio does not require redundant VAD chunking overhead (~480ms saved)
             vad_filter = self.config.get("vad_filter", False)
@@ -836,7 +836,8 @@ class STTEngine:
             )
 
         split_sample = int(checkpoint.get("split_sample", 0))
-        if split_sample <= 0 or split_sample >= len(full_audio_16k):
+        prefix_text = (checkpoint.get("prefix_text") or "").strip()
+        if not prefix_text or split_sample <= 0 or split_sample >= len(full_audio_16k):
             return self.transcribe(
                 full_audio_16k,
                 custom_vocabulary=custom_vocabulary,
@@ -845,12 +846,12 @@ class STTEngine:
                 profile=profile,
             )
 
-        prefix_text = (checkpoint.get("prefix_text") or "").strip()
         det_lang = checkpoint.get("detected_language", "unknown")
         tail = np.ascontiguousarray(full_audio_16k[split_sample:], dtype=np.float32)
 
-        # Fast-exit when no additional speech occurred after the pre-decoded pause boundary
-        if len(tail) < int(0.22 * 16000) or float(np.sqrt(np.mean(tail * tail))) < 0.008:
+        # A short word or a quiet last syllable can carry a negation or a name.
+        # Only skip a tail at the quantization floor of 16-bit capture.
+        if np.max(np.abs(tail)) < 1 / 32768:
             return {
                 "text": prefix_text,
                 "detected_language": det_lang,
@@ -859,6 +860,12 @@ class STTEngine:
                 "task": task,
                 "used_prefix_checkpoint": True,
             }
+
+        if len(tail) < int(0.22 * 16000) or float(np.sqrt(np.mean(tail * tail))) < 0.008:
+            return self.transcribe(
+                full_audio_16k, custom_vocabulary=custom_vocabulary, task=task,
+                language=language, profile=profile,
+            )
 
         eff_lang = language if language is not None else self.config.get("language", "auto")
         if (not eff_lang or eff_lang == "auto") and det_lang and det_lang != "unknown":

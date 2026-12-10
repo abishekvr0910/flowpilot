@@ -37,7 +37,9 @@ def get_current_rss_mb():
 
 def run_evaluation(manifest_path: Optional[Path] = None, model_size="base",
                    limit: Optional[int] = None, output_report: Optional[Path] = None,
-                   include_text=False):
+                   include_text=False, beam_size=1):
+    if type(beam_size) is not int or beam_size < 1:
+        raise ValueError("beam_size must be a positive integer")
     if limit is not None and limit < 0:
         raise ValueError("limit must be nonnegative")
     corpus = RealVoiceCorpus.load_manifest(manifest_path) if manifest_path is not None else get_dev_smoke_corpus()
@@ -52,7 +54,7 @@ def run_evaluation(manifest_path: Optional[Path] = None, model_size="base",
     results = []
     for item in items:
         row = {"item_id": item.item_id, "language": item.language, "group": item.group,
-               "status": "missing_audio", "wer": None, "cer": None,
+               "status": "missing_audio", "wer": None, "written_wer": None, "cer": None,
                "fact_accuracy": None, "facts_preserved": None,
                "quality_score": None, "decode_sec": None, "format_sec": None}
         results.append(row)
@@ -67,7 +69,8 @@ def run_evaluation(manifest_path: Optional[Path] = None, model_size="base",
         try:
             # First decode includes lazy loading; template-only runs load nothing.
             if stt is None:
-                stt = STTEngine({"local_model_size": model_size, "cpu_threads": min(8, os.cpu_count() or 4)})
+                stt = STTEngine({"local_model_size": model_size, "beam_size": beam_size,
+                                 "cpu_threads": min(8, os.cpu_count() or 4)})
                 processor = ContextProcessor({"active_tone_mode": "developer"})
             wav = audio_path.read_bytes()
             phase = "warm" if stt.get_model_status()["status"] == "ready" else "cold"
@@ -93,6 +96,7 @@ def run_evaluation(manifest_path: Optional[Path] = None, model_size="base",
             added_critical = [value for values in facts["added_entities"].values() for value in values]
             row.update(status="evaluated",
                 wer=calculate_wer(item.spoken_reference, hypothesis, item.language),
+                written_wer=calculate_wer(item.formatted_reference, formatted, item.language),
                 cer=calculate_cer(item.spoken_reference, hypothesis, item.language),
                 fact_accuracy=facts["accuracy"], facts_preserved=facts["preserved"],
                 missing_critical=missing_critical, added_critical=added_critical,
@@ -110,7 +114,7 @@ def run_evaluation(manifest_path: Optional[Path] = None, model_size="base",
     measured = [r for r in results if r["status"] == "evaluated"]
     aggregate = {
         "status": "complete" if results and len(measured) == len(results) else "incomplete",
-        "model_size": model_size, "total_items": len(results),
+        "model_size": model_size, "beam_size": beam_size, "total_items": len(results),
         "evaluated_items": len(measured),
         "missing_audio_items": sum(r["status"] == "missing_audio" for r in results),
         "failed_items": sum(r["status"] == "failed" for r in results),
@@ -142,7 +146,7 @@ def run_evaluation(manifest_path: Optional[Path] = None, model_size="base",
     for language in sorted({r["language"] for r in results}):
         rows = [r for r in measured if r["language"] == language]
         stats = {"count": len(rows), "requested_items": sum(r["language"] == language for r in results)}
-        for output, key in (("avg_wer", "wer"), ("avg_cer", "cer"),
+        for output, key in (("avg_wer", "wer"), ("avg_written_wer", "written_wer"), ("avg_cer", "cer"),
                             ("fact_accuracy", "fact_accuracy"), ("quality_score", "quality_score"),
                             ("avg_decode_sec", "decode_sec")):
             stats[output] = round(sum(r[key] for r in rows) / len(rows), 4) if rows else None
@@ -160,9 +164,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=PROJECT_ROOT / "docs/evaluation/DEV_SMOKE_CORPUS_MANIFEST.json")
     parser.add_argument("--model", default="base", choices=["base", "small"])
+    parser.add_argument("--beam-size", type=int, default=1, help="Whisper decoding beam width")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--output", type=Path, default=PROJECT_ROOT / "scratch/evaluation/real_voice_report.json")
     parser.add_argument("--include-text", action="store_true", help="Explicitly include consented transcripts in the local report")
     args = parser.parse_args()
-    report = run_evaluation(args.manifest, args.model, args.limit, args.output, args.include_text)
+    report = run_evaluation(args.manifest, args.model, args.limit, args.output, args.include_text, args.beam_size)
     sys.exit(0 if report["status"] == "complete" else 2)

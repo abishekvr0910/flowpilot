@@ -16,6 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -167,6 +168,19 @@ class TestWisprLeapfrogUpgrades(unittest.TestCase):
         self.assertEqual(res_fast["text"], "clause_1")
         self.assertEqual(stub.calls, calls_before)
 
+        # A clipped-off word can reverse the meaning of the whole utterance.
+        for ending in (clause2[:1600], clause2 * 0.06):
+            recording = np.concatenate([combined[:cp["split_sample"]], ending])
+            with patch.object(stub, "transcribe", return_value={"text": "do not"}) as decode:
+                result = stub.transcribe_with_checkpoint(recording, cp, language="en")
+                self.assertEqual(result["text"], "do not")
+                self.assertIs(decode.call_args.args[0], recording)
+
+        with patch.object(stub, "transcribe", return_value={"text": "whole sentence"}) as decode:
+            result = stub.transcribe_with_checkpoint(combined, {**cp, "prefix_text": ""}, language="en")
+            self.assertEqual(result["text"], "whole sentence")
+            self.assertIs(decode.call_args.args[0], combined)
+
     def test_context_symbol_harvesting_privacy_and_multilingual_correction(self):
         # 1. Privacy refusal on password managers & private browsing
         pw_vocab = WindowInspector.extract_context_vocabulary(
@@ -240,7 +254,6 @@ class TestWisprLeapfrogUpgrades(unittest.TestCase):
     def test_user_transforms_and_clipboard_privacy(self):
         # 1. Option A default: user scripts stay off until explicitly enabled,
         # strictly isolated inside a dedicated disposable directory for this test.
-        from unittest.mock import patch
         from engine.config import get_config_dir
         from engine.user_transforms import UserTransformManager
 
