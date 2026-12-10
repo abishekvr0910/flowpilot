@@ -80,6 +80,39 @@ async def client_test():
     print(f"  Response: {post_data.get('status')}")
     assert post_res.status == 200, "POST /api/config failed"
 
+    status_res = urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8765/api/v1/status", headers=authorized))
+    status_data = json.loads(status_res.read().decode())
+    assert status_data.get("active_profile") == "developer", status_data
+    assert "language" in status_data, status_data
+    assert "save_history_text" in status_data, status_data
+
+    concise_req = urllib.request.Request(
+        "http://127.0.0.1:8765/api/config",
+        data=json.dumps({"active_tone_mode": "concise", "engine_mode": "local"}).encode(),
+        headers={"Content-Type": "application/json", **authorized},
+    )
+    assert urllib.request.urlopen(concise_req).status == 200
+    concise_status = json.loads(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8765/api/v1/status", headers=authorized)).read().decode())
+    assert concise_status.get("active_profile") == "concise", concise_status
+
+    restore_req = urllib.request.Request(
+        "http://127.0.0.1:8765/api/config",
+        data=json.dumps({"active_tone_mode": "developer", "engine_mode": "local"}).encode(),
+        headers={"Content-Type": "application/json", **authorized},
+    )
+    assert urllib.request.urlopen(restore_req).status == 200
+
+    bad_profile_req = urllib.request.Request(
+        "http://127.0.0.1:8765/api/config",
+        data=json.dumps({"active_tone_mode": "not_a_real_profile", "engine_mode": "local"}).encode(),
+        headers={"Content-Type": "application/json", **authorized},
+    )
+    try:
+        urllib.request.urlopen(bad_profile_req)
+        raise AssertionError("Unsupported active_tone_mode was accepted")
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 422, f"Expected 422 for invalid tone mode, got {exc.code}"
+
     for unsupported in ({"engine_mode": "cloud"}, {"groq_api_key": "unused-test-key"}):
         rejected = urllib.request.Request(
             "http://127.0.0.1:8765/api/config",
@@ -154,6 +187,46 @@ async def client_test():
         except urllib.error.HTTPError as exc:
             assert exc.code == 413, f"Expected 413 Payload Too Large, got {exc.code}"
             print("  Oversized audio upload rejected with HTTP 413 as expected.")
+
+    # Verify /v1/audio/transcriptions forwards explicit language to STT & ContextProcessor
+    recorded_calls = {}
+
+    def fake_transcribe(audio_data, **kwargs):
+        recorded_calls["stt_kwargs"] = kwargs
+        return {"text": "cześć", "detected_language": "pl"}
+
+    def fake_process(raw_text, **kwargs):
+        recorded_calls["proc_kwargs"] = kwargs
+        return "Cześć."
+
+    lang_body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="test.wav"\r\n'
+        f"Content-Type: audio/wav\r\n\r\n"
+        f"{'A' * 64}\r\n"
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="language"\r\n\r\n'
+        f"pl\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("utf-8")
+
+    with patch.object(orchestrator.stt, "transcribe", side_effect=fake_transcribe), \
+         patch.object(orchestrator.processor, "process", side_effect=fake_process):
+        req_lang = urllib.request.Request(
+            "http://127.0.0.1:8765/v1/audio/transcriptions",
+            data=lang_body,
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                **authorized
+            }
+        )
+        lang_res = urllib.request.urlopen(req_lang)
+        assert lang_res.status == 200, lang_res.status
+        lang_data = json.loads(lang_res.read().decode())
+        assert lang_data == {"text": "Cześć."}, lang_data
+        assert recorded_calls.get("stt_kwargs", {}).get("language") == "pl", recorded_calls
+        assert recorded_calls.get("proc_kwargs", {}).get("language") == "pl", recorded_calls
+        print("  /v1/audio/transcriptions forwarded language='pl' to STT & ContextProcessor.")
 
     # 3. Test WebSocket connection and events
     print("\n[Step 3] Testing WebSocket (/ws) communication...")

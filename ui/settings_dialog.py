@@ -42,7 +42,10 @@ _SAVE_LABELS = {
     "hold_to_mute_enabled": "Hold-to-mute",
     "mute_hotkey": "Mute shortcut",
     "idle_mic_backoff_sec": "Keep microphone ready",
+    "save_history_text": "Save dictation history",
+    "user_transforms_enabled": "Local Python transforms",
     "local_model_size": "Speech model",
+    "beam_size": "Whisper word search",
     "language": "Language",
     "active_tone_mode": "Writing style",
     "ducking_enabled": "Silence background audio",
@@ -131,13 +134,15 @@ class SettingsDialog(QDialog):
         footer.addWidget(self.save_status)
         actions = QHBoxLayout()
         actions.addStretch()
-        btn_close = QPushButton("Cancel" if self.embedded else "Close", self)
-        btn_close.clicked.connect(self.reject)
-        actions.addWidget(btn_close)
-        btn_save = QPushButton("Save changes", self)
-        btn_save.setObjectName("primaryBtn")
-        btn_save.clicked.connect(self._save_settings)
-        actions.addWidget(btn_save)
+        self.btn_close = QPushButton("Cancel" if self.embedded else "Close", self)
+        self.btn_close.setAccessibleName("Close settings")
+        self.btn_close.clicked.connect(self.reject)
+        actions.addWidget(self.btn_close)
+        self.btn_save = QPushButton("Save changes", self)
+        self.btn_save.setObjectName("primaryBtn")
+        self.btn_save.setAccessibleName("Save settings changes")
+        self.btn_save.clicked.connect(self._save_settings)
+        actions.addWidget(self.btn_save)
         footer.addLayout(actions)
         layout.addLayout(footer)
         harmonize_legacy_styles(self, theme, include_root=False)
@@ -164,12 +169,15 @@ class SettingsDialog(QDialog):
         vbox = QVBoxLayout(widget)
         vbox.setContentsMargins(20, 20, 20, 20)
         vbox.setSpacing(14)
-        vbox.addWidget(label("Workspace appearance", "section"))
+        lbl_appearance = label("Workspace appearance", "section")
+        vbox.addWidget(lbl_appearance)
         self.combo_ui_theme = QComboBox()
+        self.combo_ui_theme.setAccessibleName("Workspace appearance theme")
         self.combo_ui_theme.addItem("Sand & Stone · warm light", "sand")
         self.combo_ui_theme.addItem("Obsidian · quiet dark", "obsidian")
         current_theme = self.config.get("ui_theme", "sand")
         self.combo_ui_theme.setCurrentIndex(max(0, self.combo_ui_theme.findData(current_theme)))
+        lbl_appearance.setBuddy(self.combo_ui_theme)
         vbox.addWidget(self.combo_ui_theme)
         vbox.addWidget(label("The interface changes when you save. Your speech stays on this device."))
         vbox.addWidget(label("Speech & language", "section"))
@@ -178,6 +186,8 @@ class SettingsDialog(QDialog):
         lbl_model = QLabel("Speech model")
         vbox.addWidget(lbl_model)
         self.combo_model = QComboBox()
+        self.combo_model.setAccessibleName("Speech model")
+        lbl_model.setBuddy(self.combo_model)
         from engine.stt_engine import STTEngine
         has_small_w = STTEngine.is_model_available("small")
         has_med_w = STTEngine.is_model_available("medium")
@@ -197,10 +207,25 @@ class SettingsDialog(QDialog):
         self.combo_model.activated.connect(lambda _: setattr(self, "_model_chosen_by_user", True))
         vbox.addWidget(label("Larger models require local weights. Speed and accuracy depend on your language and hardware."))
 
+        lbl_search = QLabel("Whisper word search")
+        self.combo_word_search = QComboBox()
+        self.combo_word_search.setAccessibleName("Whisper word search")
+        lbl_search.setBuddy(self.combo_word_search)
+        self.combo_word_search.addItem("Fast (default)", 1)
+        self.combo_word_search.addItem("Thorough (slower)", 5)
+        beam = self.config.get("beam_size", 1)
+        if type(beam) is int and beam > 0 and self.combo_word_search.findData(beam) < 0:
+            self.combo_word_search.addItem(f"Custom ({beam} alternatives)", beam)
+        self.combo_word_search.setCurrentIndex(max(0, self.combo_word_search.findData(beam)))
+        vbox.addWidget(lbl_search)
+        vbox.addWidget(self.combo_word_search)
+
         # Input Audio Microphone
         lbl_mic = QLabel("Microphone")
         vbox.addWidget(lbl_mic)
         self.combo_mic = QComboBox()
+        self.combo_mic.setAccessibleName("Microphone input device")
+        lbl_mic.setBuddy(self.combo_mic)
         from ui.audio_input_picker import populate_audio_inputs
         populate_audio_inputs(self.combo_mic, self.config)
         vbox.addWidget(self.combo_mic)
@@ -209,6 +234,8 @@ class SettingsDialog(QDialog):
         lbl_lang = QLabel("Dictation language")
         vbox.addWidget(lbl_lang)
         self.combo_lang = QComboBox()
+        self.combo_lang.setAccessibleName("Dictation language")
+        lbl_lang.setBuddy(self.combo_lang)
         languages = LanguageRegistry.list_supported_languages()
         cur_lang = self.config.get("language", "auto")
         selected_lang_idx = 0
@@ -224,6 +251,8 @@ class SettingsDialog(QDialog):
         # Tamil Output Format selector (Native Tamil script vs Tanglish Latin transliteration)
         self.lbl_tamil_mode = QLabel("Tamil Output Format:")
         self.combo_tamil_mode = QComboBox()
+        self.combo_tamil_mode.setAccessibleName("Tamil output script format")
+        self.lbl_tamil_mode.setBuddy(self.combo_tamil_mode)
         self.combo_tamil_mode.addItem("Tamil script (தமிழ்)", "tamil")
         self.combo_tamil_mode.addItem("Tanglish transliteration (vanakkam)", "tanglish")
         cur_tamil_mode = self.config.get("tamil_script_mode", "tamil")
@@ -265,6 +294,15 @@ class SettingsDialog(QDialog):
         self.progress_download_small.setVisible(False)
         vbox.addWidget(self.progress_download_small)
 
+        self.btn_cancel_download = QPushButton("Cancel Download")
+        self.btn_cancel_download.setAccessibleName("Cancel model download")
+        self.btn_cancel_download.setStyleSheet(
+            "background-color: #991B1B; color: white; font-weight: bold; padding: 5px 12px; border-radius: 6px; margin-top: 4px;"
+        )
+        self.btn_cancel_download.setVisible(False)
+        self.btn_cancel_download.clicked.connect(self._cancel_model_download)
+        vbox.addWidget(self.btn_cancel_download)
+
         self.lbl_download_status = QLabel()
         self.lbl_download_status.setStyleSheet("font-size: 11px; color: #94A3B8; margin-top: 2px;")
         self.lbl_download_status.setVisible(False)
@@ -278,6 +316,8 @@ class SettingsDialog(QDialog):
         lbl_tone = QLabel("Writing & Transformation Mode:")
         vbox.addWidget(lbl_tone)
         self.combo_tone = QComboBox()
+        self.combo_tone.setAccessibleName("Writing and transformation style")
+        lbl_tone.setBuddy(self.combo_tone)
         self.tone_options = [
             ("developer", "Polished: Developer & Code Identifiers (camelCase, snake_case)"),
             ("professional", "Polished: Professional & Formal Grammar"),
@@ -304,7 +344,9 @@ class SettingsDialog(QDialog):
         mode_layout = QVBoxLayout()
         self.btn_group_mode = QButtonGroup(self)
         self.radio_toggle = QRadioButton("Toggle Mode (Press to start, press again to stop)")
+        self.radio_toggle.setAccessibleName("Toggle dictation mode")
         self.radio_ptt = QRadioButton("Push-to-Talk (Hold to speak, release to stop)")
+        self.radio_ptt.setAccessibleName("Push-to-Talk dictation mode")
         self.btn_group_mode.addButton(self.radio_toggle)
         self.btn_group_mode.addButton(self.radio_ptt)
         
@@ -321,11 +363,15 @@ class SettingsDialog(QDialog):
         # Optional temporary capture mute. A modifier shortcut is required so
         # normal Space typing is never intercepted globally on Windows.
         self.chk_hold_mute = QCheckBox("Enable hold-to-mute while dictating")
+        self.chk_hold_mute.setAccessibleName("Enable hold-to-mute while dictating")
         self.chk_hold_mute.setChecked(self.config.get("hold_to_mute_enabled", False))
         vbox.addWidget(self.chk_hold_mute)
         mute_row = QHBoxLayout()
-        mute_row.addWidget(QLabel("Mute shortcut"))
+        lbl_mute = QLabel("Mute shortcut")
+        mute_row.addWidget(lbl_mute)
         self.combo_mute_shortcut = QComboBox()
+        self.combo_mute_shortcut.setAccessibleName("Mute shortcut")
+        lbl_mute.setBuddy(self.combo_mute_shortcut)
         self.combo_mute_shortcut.setEditable(True)
         self.combo_mute_shortcut.addItems(["Ctrl+Space", "Ctrl+Alt+M", "Ctrl+Shift+M"])
         self.combo_mute_shortcut.setCurrentText(self.config.get("mute_hotkey", "Ctrl+Space"))
@@ -339,6 +385,8 @@ class SettingsDialog(QDialog):
 
         hk_row = QHBoxLayout()
         self.combo_shortcut = QComboBox()
+        self.combo_shortcut.setAccessibleName("Primary global keyboard shortcut")
+        lbl_shortcut.setBuddy(self.combo_shortcut)
         self.combo_shortcut.setEditable(True)
         self.combo_shortcut.addItems([
             "F9",
@@ -354,6 +402,7 @@ class SettingsDialog(QDialog):
         hk_row.addWidget(self.combo_shortcut, 3)
 
         self.btn_test_hk = QPushButton("Test Availability")
+        self.btn_test_hk.setAccessibleName("Test shortcut availability")
         self.btn_test_hk.setStyleSheet("background-color: #0369A1;")
         self.btn_test_hk.clicked.connect(self._test_current_hotkey)
         hk_row.addWidget(self.btn_test_hk, 1)
@@ -365,6 +414,8 @@ class SettingsDialog(QDialog):
         # Keep microphone ready (opt-in). Reuses idle_mic_backoff_sec: 0 keeps the stream open.
         release_sec = self._initial_release_seconds()
         self.chk_keep_mic_ready = QCheckBox("Keep microphone ready (capture words spoken as you press the shortcut)")
+        self.chk_keep_mic_ready.setAccessibleName("Keep microphone ready")
+        self.chk_keep_mic_ready.setAccessibleDescription("Keep the standby microphone stream open while FlowPilot runs")
         self.chk_keep_mic_ready.setChecked(release_sec <= 0)
         vbox.addWidget(self.chk_keep_mic_ready)
         release_after = int(release_sec) if release_sec > 0 else int(DEFAULT_IDLE_MIC_RELEASE_SEC)
@@ -382,16 +433,19 @@ class SettingsDialog(QDialog):
 
         # Audio Ducking Checkbox
         self.chk_ducking = QCheckBox("Silence background music / video while dictating")
+        self.chk_ducking.setAccessibleName("Silence background audio while dictating")
         self.chk_ducking.setChecked(self.config.get("ducking_enabled", True))
         vbox.addWidget(self.chk_ducking)
 
         # Audio Feedback Chimes Checkbox
         self.chk_sound = QCheckBox("Play audible chimes when dictation starts, stops, or cancels")
+        self.chk_sound.setAccessibleName("Play audible chimes")
         self.chk_sound.setChecked(self.config.get("sound_effects_enabled", True))
         vbox.addWidget(self.chk_sound)
 
         # Smart Pause During Calls Checkbox
         self.chk_smart_pause = QCheckBox("Auto-pause dictation when Zoom/Teams/Discord/etc. is using the microphone (Smart Pause During Calls)")
+        self.chk_smart_pause.setAccessibleName("Auto-pause dictation during calls")
         self.chk_smart_pause.setChecked(self.config.get("smart_pause_during_calls", True))
         self.chk_smart_pause.setToolTip("When enabled, FlowPilot detects active calls (Zoom, Teams, Discord, Meet, Slack, etc.) holding the microphone and automatically pauses dictation to prevent accidental transcription leaks.")
         vbox.addWidget(self.chk_smart_pause)
@@ -407,6 +461,34 @@ class SettingsDialog(QDialog):
         lbl_hotkeys.setWordWrap(True)
         vbox.addWidget(lbl_hotkeys)
 
+        # Privacy & advanced section
+        vbox.addSpacing(8)
+        vbox.addWidget(label("Privacy & advanced", "section"))
+
+        self.chk_save_history = QCheckBox("Save dictation history locally on this PC (opt-in)")
+        self.chk_save_history.setAccessibleName("Save dictation history locally")
+        self.chk_save_history.setAccessibleDescription("Opt in to storing dictation transcripts in the local History Vault")
+        self.chk_save_history.setChecked(bool(self.config.get("save_history_text", False)))
+        vbox.addWidget(self.chk_save_history)
+        lbl_save_hist_desc = label(
+            "Off by default for privacy. When enabled, transcripts and metrics stay strictly local on this PC and are never sent to external servers.",
+            "muted",
+        )
+        lbl_save_hist_desc.setWordWrap(True)
+        vbox.addWidget(lbl_save_hist_desc)
+
+        self.chk_user_transforms = QCheckBox("Enable local Python transforms (~/.flowpilot/transforms.py)")
+        self.chk_user_transforms.setAccessibleName("Enable local Python transforms")
+        self.chk_user_transforms.setAccessibleDescription("Run user-authored local formatting hooks with a 3 second deadline and FactGuard check")
+        self.chk_user_transforms.setChecked(bool(self.config.get("user_transforms_enabled", False)))
+        vbox.addWidget(self.chk_user_transforms)
+        lbl_transforms_desc = label(
+            "Off by default. Runs your own local Python transforms after formatting with a 3-second timeout and FactGuard protection on numbers and negations.",
+            "muted",
+        )
+        lbl_transforms_desc.setWordWrap(True)
+        vbox.addWidget(lbl_transforms_desc)
+
         # Software Updates Section
         update_group = QWidget()
         update_layout = QVBoxLayout(update_group)
@@ -420,6 +502,7 @@ class SettingsDialog(QDialog):
         update_header.addWidget(lbl_update_title)
 
         self.btn_check_updates = QPushButton("Check for Updates")
+        self.btn_check_updates.setAccessibleName("Check for updates")
         self.btn_check_updates.setStyleSheet("padding: 4px 12px; background: #2563EB; color: white; border-radius: 4px; font-weight: bold;")
         self.btn_check_updates.clicked.connect(self._on_check_updates_clicked)
         update_header.addWidget(self.btn_check_updates)
@@ -431,6 +514,7 @@ class SettingsDialog(QDialog):
         update_layout.addWidget(self.lbl_update_status)
 
         self.chk_auto_update = QCheckBox("Automatically check for new releases on startup (idle only)")
+        self.chk_auto_update.setAccessibleName("Automatically check for updates on startup")
         self.chk_auto_update.setChecked(self.config.get("check_for_updates", True))
         update_layout.addWidget(self.chk_auto_update)
 
@@ -753,11 +837,19 @@ class SettingsDialog(QDialog):
         is_downloading = bool(worker is not None and worker.isRunning())
 
         if language not in ("hi", "ta", "ml", "pl"):
-            self.lbl_model_guidance.setText("")
+            from engine.stt_engine import STTEngine
+            selected_small = self.combo_model.currentText().startswith("small")
+            needs_download = selected_small and not STTEngine.is_model_available("small")
+            if needs_download:
+                self.lbl_model_guidance.setText("Download the small model below before saving this selection.")
+            elif language == "en":
+                self.lbl_model_guidance.setText("For English accuracy, try the small model with Thorough word search.")
+            else:
+                self.lbl_model_guidance.setText("")
             if hasattr(self, "btn_download_tamil_specialist"):
                 self.btn_download_tamil_specialist.setVisible(False)
             if hasattr(self, "btn_download_small"):
-                self.btn_download_small.setVisible(False)
+                self.btn_download_small.setVisible(needs_download or is_downloading)
             if not is_downloading:
                 if hasattr(self, "progress_download_small"):
                     self.progress_download_small.setVisible(False)
@@ -896,6 +988,9 @@ class SettingsDialog(QDialog):
 
         self.progress_download_small.setVisible(True)
         self.progress_download_small.setValue(0)
+        if hasattr(self, "btn_cancel_download"):
+            self.btn_cancel_download.setVisible(True)
+            self.btn_cancel_download.setEnabled(True)
         self.lbl_download_status.setStyleSheet("font-size: 11px; color: #94A3B8; margin-top: 2px;")
         self.lbl_download_status.setVisible(True)
         self.lbl_download_status.setText(status_msg)
@@ -904,6 +999,16 @@ class SettingsDialog(QDialog):
         self._download_worker.progress.connect(self._on_download_progress)
         self._download_worker.download_finished.connect(self._on_download_finished)
         self._download_worker.start()
+
+    def _cancel_model_download(self):
+        worker = getattr(self, "_download_worker", None)
+        if worker is not None and worker.isRunning():
+            worker.cancel()
+            if hasattr(self, "btn_cancel_download"):
+                self.btn_cancel_download.setEnabled(False)
+            self.lbl_download_status.setText(
+                "Cancelling download (partial progress will be kept to resume later)..."
+            )
 
     def _on_download_progress(self, pct, done, total, fname):
         self.progress_download_small.setValue(pct)
@@ -918,6 +1023,9 @@ class SettingsDialog(QDialog):
             self.btn_download_tamil_specialist.setText("Download Tamil Specialist Model — IndicConformer (131 MB)")
         self.btn_download_small.setEnabled(True)
         self.btn_download_small.setText("Download Multilingual Model (461 MB)")
+        if hasattr(self, "btn_cancel_download"):
+            self.btn_cancel_download.setVisible(False)
+            self.btn_cancel_download.setEnabled(True)
 
         if success:
             if target_size == "small":
@@ -933,8 +1041,12 @@ class SettingsDialog(QDialog):
                 self.btn_download_tamil_specialist.setText("Retry Tamil Specialist Download (131 MB)")
             else:
                 self.btn_download_small.setText("Retry Download")
-            self.lbl_download_status.setText(f"Download error: {message}")
-            self.lbl_download_status.setStyleSheet("font-size: 11px; color: #EF4444;")
+            if "cancel" in (message or "").lower():
+                self.lbl_download_status.setText("Download paused. Click Retry to resume from saved progress.")
+                self.lbl_download_status.setStyleSheet("font-size: 11px; color: #F59E0B;")
+            else:
+                self.lbl_download_status.setText(f"Download error: {message}")
+                self.lbl_download_status.setStyleSheet("font-size: 11px; color: #EF4444;")
 
     # --- SAVE ---
 
@@ -942,6 +1054,13 @@ class SettingsDialog(QDialog):
         if not self._test_current_hotkey():
             QMessageBox.warning(self, "Shortcut Unavailable", self.lbl_hotkey_status.text())
             return
+        model_text = self.combo_model.currentText()
+        if (self._model_chosen_by_user and model_text.startswith("small")
+                and self._initial_config.get("local_model_size") != "small"):
+            from engine.stt_engine import STTEngine
+            if not STTEngine.is_model_available("small"):
+                QMessageBox.warning(self, "Speech model required", "Download the small model before saving.")
+                return
         # Audio device selection (Feature 28)
         selected_mic = self.combo_mic.currentData()
         if isinstance(selected_mic, dict):
@@ -954,7 +1073,7 @@ class SettingsDialog(QDialog):
             from engine.audio_devices import build_device_selection
             self.config["audio_input_selection"] = build_device_selection(selected_mic)
         self.config["ui_theme"] = self.combo_ui_theme.currentData()
-        model_text = self.combo_model.currentText()
+        self.config["beam_size"] = self.combo_word_search.currentData()
         if "tiny" in model_text:
             self.config["local_model_size"] = "tiny"
         elif "base" in model_text:
@@ -996,6 +1115,8 @@ class SettingsDialog(QDialog):
         self.config["ducking_enabled"] = self.chk_ducking.isChecked()
         self.config["sound_effects_enabled"] = self.chk_sound.isChecked()
         self.config["smart_pause_during_calls"] = self.chk_smart_pause.isChecked()
+        self.config["save_history_text"] = self.chk_save_history.isChecked()
+        self.config["user_transforms_enabled"] = self.chk_user_transforms.isChecked()
         if hasattr(self, "chk_auto_update"):
             self.config["check_for_updates"] = self.chk_auto_update.isChecked()
         

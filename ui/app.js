@@ -20,6 +20,7 @@ const toneCards = document.querySelectorAll(".tone-card");
 const localModelSizeSelect = document.getElementById("localModelSizeSelect");
 const languageSelect = document.getElementById("languageSelect");
 const codeSwitchingToggle = document.getElementById("codeSwitchingToggle");
+const saveHistoryToggle = document.getElementById("saveHistoryToggle");
 
 const newVocabInput = document.getElementById("newVocabInput");
 const addVocabBtn = document.getElementById("addVocabBtn");
@@ -81,6 +82,8 @@ function handleServerEvent(data) {
     currentConfig = data.config || {};
     populateUIWithConfig(currentConfig);
     renderHistory(currentConfig.history || []);
+  } else if (state === "starting") {
+    setHudState("processing", "Starting...", data.target_app ? `Target: ${data.target_app}` : "Preparing audio");
   } else if (state === "listening") {
     setHudState("listening", "Listening...", data.target_app ? `Target: ${data.target_app}` : "Speak now");
   } else if (state === "audio_level") {
@@ -95,6 +98,12 @@ function handleServerEvent(data) {
     if (data.history_entry) {
       prependHistoryItem(data.history_entry);
     }
+  } else if (state === "cancelled") {
+    setHudState("idle", "Cancelled", "No speech detected");
+    resetWaveform();
+    setTimeout(() => {
+      setHudState("idle", "FlowPilot Idle", "Use your configured shortcut");
+    }, 2000);
   } else if (state === "idle") {
     setHudState("idle", "FlowPilot Idle", "Use your configured shortcut");
     resetWaveform();
@@ -140,18 +149,27 @@ function populateUIWithConfig(config) {
   // Language & Code Switching
   if (config.language) languageSelect.value = config.language;
   codeSwitchingToggle.checked = config.enable_code_switching !== false;
+  if (saveHistoryToggle) saveHistoryToggle.checked = Boolean(config.save_history_text);
 
   // Vocabulary
   renderVocabTags(config.custom_vocabulary || []);
 }
 
-// Tone Mode Click Handler
+function selectToneCard(card) {
+  toneCards.forEach(c => c.classList.remove("active"));
+  card.classList.add("active");
+  currentConfig.active_tone_mode = card.dataset.mode;
+  saveConfigToServer();
+}
+
+// Tone Mode Click & Keyboard Handler
 toneCards.forEach(card => {
-  card.addEventListener("click", () => {
-    toneCards.forEach(c => c.classList.remove("active"));
-    card.classList.add("active");
-    currentConfig.active_tone_mode = card.dataset.mode;
-    saveConfigToServer();
+  card.addEventListener("click", () => selectToneCard(card));
+  card.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      selectToneCard(card);
+    }
   });
 });
 
@@ -201,9 +219,10 @@ function createEmptyHistoryElement() {
   const icon = document.createElement("span");
   icon.textContent = "🎙️";
   const p = document.createElement("p");
+  const shortcutLabel = String(currentConfig.hotkey || "Ctrl + Shift + Space").replace(/[<>]/g, "");
   p.appendChild(document.createTextNode("No dictations recorded yet.\nPress "));
   const strong = document.createElement("strong");
-  strong.textContent = "Ctrl + Shift + Space";
+  strong.textContent = shortcutLabel;
   p.appendChild(strong);
   p.appendChild(document.createTextNode(" anywhere to start!"));
   empty.appendChild(icon);
@@ -292,6 +311,7 @@ saveSettingsBtn.addEventListener("click", async () => {
   currentConfig.local_model_size = localModelSizeSelect.value;
   currentConfig.language = languageSelect.value;
   currentConfig.enable_code_switching = codeSwitchingToggle.checked;
+  if (saveHistoryToggle) currentConfig.save_history_text = saveHistoryToggle.checked;
   const saved = await saveConfigToServer();
   saveSettingsBtn.textContent = saved ? "Saved ✓" : "Save failed";
   setTimeout(() => {

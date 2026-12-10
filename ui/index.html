@@ -30,7 +30,7 @@
           <div class="bar"></div>
         </div>
 
-        <button class="hud-mic-btn" id="hudMicBtn" title="Toggle Dictation">
+        <button class="hud-mic-btn" id="hudMicBtn" title="Toggle Dictation" aria-label="Toggle Dictation">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
             <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
@@ -70,30 +70,35 @@
             <span class="tooltip-text">Controls how the AI formats your speech</span>
           </div>
           <div class="tone-modes-grid" id="toneModesContainer">
-            <div class="tone-card active" data-mode="developer">
+            <div class="tone-card active" data-mode="developer" role="button" tabindex="0">
               <div class="tone-icon">⚡</div>
               <div class="tone-title">Developer</div>
               <div class="tone-desc">Formats code, variables, and bash commands</div>
             </div>
-            <div class="tone-card" data-mode="professional">
+            <div class="tone-card" data-mode="professional" role="button" tabindex="0">
               <div class="tone-icon">✍️</div>
               <div class="tone-title">Professional</div>
               <div class="tone-desc">Removes filler stutters, adds crisp punctuation and formal grammar</div>
             </div>
-            <div class="tone-card" data-mode="verbatim">
+            <div class="tone-card" data-mode="verbatim" role="button" tabindex="0">
               <div class="tone-icon">🎙️</div>
               <div class="tone-title">Verbatim</div>
               <div class="tone-desc">0% AI rewrites. Exact transcription</div>
             </div>
-            <div class="tone-card" data-mode="casual">
+            <div class="tone-card" data-mode="casual" role="button" tabindex="0">
               <div class="tone-icon">💬</div>
               <div class="tone-title">Casual</div>
               <div class="tone-desc">Uncensored. Preserves authentic slang & profanity</div>
             </div>
-            <div class="tone-card" data-mode="email">
+            <div class="tone-card" data-mode="email" role="button" tabindex="0">
               <div class="tone-icon">📧</div>
               <div class="tone-title">Email</div>
               <div class="tone-desc">Structured paragraphs and professional tone</div>
+            </div>
+            <div class="tone-card" data-mode="concise" role="button" tabindex="0">
+              <div class="tone-icon">⚡</div>
+              <div class="tone-title">Concise</div>
+              <div class="tone-desc">Crisp phrasing without filler or verbosity</div>
             </div>
           </div>
         </div>
@@ -117,6 +122,14 @@
                 <option value="medium">Medium (High accuracy)</option>
               </select>
             </div>
+            <div class="form-group toggle-group">
+              <label>Save Dictation History (opt-in)</label>
+              <div class="toggle-wrapper">
+                <input type="checkbox" id="saveHistoryToggle">
+                <span class="toggle-slider"></span>
+              </div>
+              <p class="toggle-desc">Off by default. Store dictation history locally on this PC.</p>
+            </div>
           </div>
         </div>
 
@@ -136,6 +149,7 @@
                 <option value="de">German (Deutsch)</option>
                 <option value="hi">Hindi (हिंदी / Hinglish)</option>
                 <option value="ta">Tamil (தமிழ் / Tanglish)</option>
+                <option value="pl">Polish (Polski)</option>
                 <option value="zh">Chinese (Mandarin / 简体中文)</option>
                 <option value="ja">Japanese (日本語)</option>
                 <option value="ar">Arabic (العربية)</option>
