@@ -5,7 +5,7 @@
 **Canonical rules:** [AGENTS.md](AGENTS.md) · Status authority: [docs/STATUS.md](docs/STATUS.md) · Directive: [GEMINI_WINDOWS_DICTATION_DIRECTIVE.md](docs/scope/GEMINI_WINDOWS_DICTATION_DIRECTIVE.md)
 
 ## 1. Current Verified State
-* **Git & branch:** `feat/v323-runtime-fixes-and-release`, all work committed (2026-12-10), not pushed. On top of `a19280f`: `65ca828` signing guards · `2e8236a` resumable Range downloads · `51edded` clipboard read-receipt restore · `1ae738f` developer dictation · `71975e7` Settings/Web Companion/API · `5775029` HUD toast metrics · `ac3a072` STT trailing-word fix (2026-12-04) · `f780df8` paired benchmark runner · `4a02560` theme overlay phases 0–1 · `f0138f6` Corner Cat WIP · then the docs sync. PR #20 head is still `2f5872a` over `master` `4785a88`.
+* **Git & branch:** `feat/v323-runtime-fixes-and-release`, all work committed and pushed (2026-12-10). On top of `a19280f`: `65ca828` signing guards · `2e8236a` resumable Range downloads · `51edded` clipboard read-receipt restore · `1ae738f` developer dictation · `71975e7` Settings/Web Companion/API · `5775029` HUD toast metrics · `ac3a072` STT trailing-word fix (2026-12-04) · `f780df8` paired benchmark runner · `4a02560` theme overlay phases 0–1 · `f0138f6` Corner Cat WIP · then the docs sync. PR #20 (over `master` `4785a88`) now includes this work; head is the latest docs commit.
 * **Theme overlay (opt-in, off by default):** Phases 0–1 are done and verified. Live Notepad evidence is `docs/testing/theme-overlay-evidence/20261209-222330-*` (8/8). `4a02560` passes theme packs, theme overlay, desktop app, and network egress (4/4) in its own worktree. Phase 2 (Corner Cat, 5-minute contributor test, live-mic check) was approved 2026-12-09, but the OpenCode session that built it reached its free-usage limit at 23:02. `f0138f6` is unfinished: `corner-cat` is missing from `engine/theme_loader.py` `BUILTIN_CHARACTERS`, there is no `themes/corner-cat` pack, `desktop_app.py` never calls `show_perch`/`set_level`, and there are no perch tests. Plan and gates: [character platform strategy](docs/scope/FLOWPILOT_CHARACTER_PLATFORM_STRATEGY.md) §10/§12.
 * **Worktrees on disk:** `scratch/phase3-worktree` (`fix/packaging-signing-traps`, `52fa53d`, packaging/signing guards already applied in main working tree) and `scratch/trilingual-150-worktree` (`feat/trilingual-150-suite`, `a6f5cb4`).
 * **`dist\` is stale with respect to source:** the binaries below and their 79/79 gate predate `ac3a072`, `5775029`, the 12-04 Settings beam selector, and the whole theme overlay. Source audit on 2026-12-09: 81/81.
@@ -24,7 +24,7 @@
 
 ## 4. Exact Next Action
 * **Release track:**
-  1. Push and run CI on the new commits.
+  1. Confirm CI is green on the pushed head.
   2. Rebuild `dist\` and rerun `tests/run_all_tests.py --require-all` (81 suites) on the Default desktop.
   3. Rerun the Wispr comparison with Wispr's microphone on `CABLE Output` (mute the physical mic): `.\scripts\run_final_desktop_gate_and_benchmark.ps1 -SkipGate -Tag v323_vs_wispr_clean`.
   4. Run the Slice 2 manual 7-app receipts, get PR #20 approval, and Authenticode-sign.

@@ -3,11 +3,11 @@
 ## Delta Update (Verified 2026-12-10)
 
 - **Everything is committed now.** `feat/v323-runtime-fixes-and-release` advanced from `a19280f`
-  to 11 grouped commits (`65ca828`..`f0138f6`) plus one docs commit. Commits: signing guards, resumable
+  by 11 commits: 10 grouped code commits (`65ca828`..`f0138f6`) plus one docs commit (`c1b76a3`). Commits: signing guards, resumable
   downloads, clipboard read receipt, developer dictation, Settings/Web Companion/API,
   HUD toast metrics, STT trailing-word fix, paired benchmark runner, theme overlay
-  phases 0–1 (`4a02560`), Corner Cat WIP (`f0138f6`). None of this is pushed, and PR #20 head is
-  still `2f5872a`.
+  phases 0–1 (`4a02560`), Corner Cat WIP (`f0138f6`). Pushed 2026-12-10, so PR #20 now includes
+  `c1b76a3`.
 - **Theme overlay provenance.** An OpenCode session built phases 0–1 on 2026-12-09.
   `4a02560` uses `ui/theme_overlay.py` exactly as that session's snapshot had it at the end
   of phase 1. In its own worktree, theme packs, theme overlay, desktop app, and network
