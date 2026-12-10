@@ -161,6 +161,10 @@ def _has_cuda_runtime_libs() -> bool:
     return True
 
 
+#: Minimum voiced audio before a pause checkpoint may be pre-decoded.
+#: Below this the prefix is silence (or a click), which Whisper turns into words.
+MIN_CHECKPOINT_VOICED_SEC = 0.4
+
 class STTEngine:
     def __init__(self, config: Dict[str, Any], personalization: Optional[Any] = None):
         self.config = config
@@ -739,6 +743,19 @@ class STTEngine:
             }
 
     @staticmethod
+    def voiced_seconds(audio_16k: np.ndarray, rms_thresh: float = 0.012) -> float:
+        """Seconds of 20 ms frames at or above the pause finder's speech threshold."""
+        if not isinstance(audio_16k, np.ndarray) or audio_16k.ndim != 1:
+            return 0.0
+        frame = 320  # 20ms @ 16kHz
+        usable = (len(audio_16k) // frame) * frame
+        if usable == 0:
+            return 0.0
+        frames = audio_16k[:usable].reshape(-1, frame)
+        rms = np.sqrt(np.mean(frames * frames, axis=1))
+        return float(np.count_nonzero(rms >= rms_thresh)) * frame / 16000.0
+
+    @staticmethod
     def find_pause_split_sample(
         audio_16k: np.ndarray,
         min_prefix_sec: float = 2.2,
@@ -797,6 +814,11 @@ class STTEngine:
         if split_sample is None or split_sample <= 0:
             return None
         prefix_audio = np.ascontiguousarray(audio_16k[:split_sample], dtype=np.float32)
+        # A late start puts the "pause" inside the leading silence. Whisper decodes
+        # a silent prefix as words ("Okay.", "The") that would be prepended to the
+        # dictation, so only checkpoint a prefix that holds real speech.
+        if self.voiced_seconds(prefix_audio) < MIN_CHECKPOINT_VOICED_SEC:
+            return None
         res = self.transcribe(
             prefix_audio,
             custom_vocabulary=custom_vocabulary,

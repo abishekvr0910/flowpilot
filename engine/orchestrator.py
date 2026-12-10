@@ -43,6 +43,30 @@ def injection_completion_timing(
     }
 
 
+#: Whisper encodes a fixed 30 s window, so decoding only the post-pause tail of a
+#: shorter recording saves no time.
+SINGLE_WINDOW_SEC = 30.0
+
+
+def should_finalize_with_checkpoint(checkpoint: Any, audio: Any) -> bool:
+    """Use the streaming prefix checkpoint at stop time only when it can save a window.
+
+    Measured 2026-12-10 (10 EN clips x 3 lead-ins, base, CPU): checkpoint + tail
+    averaged 20.6% WER against 13.8% for one full decode, at the same stop-time
+    cost (702 vs 697 ms p50). The tail is decoded without the prefix's context and
+    is often only breath or room noise, which Whisper turns into words.
+    """
+    if not isinstance(checkpoint, dict):
+        return False
+    try:
+        import numpy as np
+    except ImportError:  # pragma: no cover - numpy ships with the app
+        return False
+    if not isinstance(audio, np.ndarray):
+        return False
+    return len(audio) / 16000.0 > SINGLE_WINDOW_SEC
+
+
 class AppState:
     IDLE = "IDLE"
     STARTING_RECORDING = "STARTING_RECORDING"
@@ -905,7 +929,7 @@ class FlowOrchestrator:
                 prefix_cp = getattr(active_session, "prefix_checkpoint", None)
                 merged_vocab = list(dict.fromkeys(list(self.config.get("custom_vocabulary", [])) + ctx_vocab)) if ctx_vocab else None
 
-                if isinstance(prefix_cp, dict) and hasattr(self.stt, "transcribe_with_checkpoint"):
+                if should_finalize_with_checkpoint(prefix_cp, stt_input) and hasattr(self.stt, "transcribe_with_checkpoint"):
                     stt_kwargs = {"task": stt_task, "language": stt_lang, "profile": stt_profile}
                     if merged_vocab:
                         stt_kwargs["custom_vocabulary"] = merged_vocab

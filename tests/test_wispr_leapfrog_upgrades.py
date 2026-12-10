@@ -181,6 +181,56 @@ class TestWisprLeapfrogUpgrades(unittest.TestCase):
             self.assertEqual(result["text"], "whole sentence")
             self.assertIs(decode.call_args.args[0], combined)
 
+    def test_short_dictation_finalizes_with_a_full_decode(self):
+        """Measured 2026-12-10 on the 10-clip EN corpus x 3 lead-ins (base, CPU):
+        checkpoint + tail averaged 20.6% WER vs 13.8% for one full decode, at the
+        same stop-time cost (702 vs 697 ms p50), because Whisper encodes a fixed
+        30 s window either way. The checkpoint may only finalize longer audio.
+        """
+        from engine.orchestrator import SINGLE_WINDOW_SEC, should_finalize_with_checkpoint
+
+        sr = 16000
+        cp = {"split_sample": sr, "prefix_text": "hello", "task": "transcribe"}
+        short = np.zeros(int(6 * sr), dtype=np.float32)
+        at_window = np.zeros(int(SINGLE_WINDOW_SEC * sr), dtype=np.float32)
+        long = np.zeros(int((SINGLE_WINDOW_SEC + 5) * sr), dtype=np.float32)
+
+        self.assertFalse(should_finalize_with_checkpoint(cp, short))
+        self.assertFalse(should_finalize_with_checkpoint(cp, at_window))
+        self.assertTrue(should_finalize_with_checkpoint(cp, long))
+        self.assertFalse(should_finalize_with_checkpoint(None, long))
+        self.assertFalse(should_finalize_with_checkpoint(cp, b"RIFF....WAVE"))
+
+    def test_checkpoint_never_decodes_leading_silence(self):
+        """A late start must not checkpoint silence: Whisper turns it into words.
+
+        Measured on en-cv-007 with >= 1 s of leading silence: the pause split
+        landed inside the silence, the 0%-voiced prefix decoded as "Okay." or
+        "The", and that word was prepended to the delivered dictation.
+        """
+        sr = 16000
+        t = np.arange(int(1.4 * sr), dtype=np.float32) / sr
+        speech = (0.10 * np.sin(2.0 * np.pi * 220.0 * t)).astype(np.float32)
+        click = np.zeros(int(0.10 * sr), dtype=np.float32) + 0.2
+
+        class _RecordingSTT(STTEngine):
+            def __init__(self):
+                self.config = {"language": "en"}
+                self.decoded = []
+
+            def transcribe(self, audio_data, **kwargs):
+                self.decoded.append(len(audio_data))
+                return {"text": "Okay.", "detected_language": "en", "engine": "stub"}
+
+        late_start = np.concatenate([np.zeros(int(2.6 * sr), dtype=np.float32), speech])
+        clicked = np.concatenate([np.zeros(int(1.2 * sr), dtype=np.float32), click,
+                                  np.zeros(int(1.3 * sr), dtype=np.float32), speech])
+        for label, audio in (("leading silence", late_start), ("silence plus a click", clicked)):
+            stub = _RecordingSTT()
+            self.assertIsNotNone(STTEngine.find_pause_split_sample(audio), label)
+            self.assertIsNone(stub.build_pause_prefix_checkpoint(audio, language="en"), label)
+            self.assertEqual(stub.decoded, [], f"{label}: silence must not be decoded")
+
     def test_context_symbol_harvesting_privacy_and_multilingual_correction(self):
         # 1. Privacy refusal on password managers & private browsing
         pw_vocab = WindowInspector.extract_context_vocabulary(
