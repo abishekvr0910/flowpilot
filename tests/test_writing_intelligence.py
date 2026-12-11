@@ -151,6 +151,14 @@ def test_caret_aware_context_formatting():
     print(f"[2] Start-Of-Sentence Insertion:\n    Preceding: 'This was great. '\n    Result:    '{res_start['text']}'")
     assert res_start["text"].startswith("We should go"), f"Expected uppercase 'We', got {res_start['text']}"
 
+    # 2b. A list item or table cell starts a new sentence even without a full stop
+    for marker in ("Notes:\n- ", "- ", "  * ", "\u2022 ", "> ", "# ", "1) ", "Name | ", "Plan\n12. "):
+        res_item = wi.polish("we should go", mode="polished", style="professional", preceding_text=marker)
+        assert res_item["text"].startswith("We should go"), f"After {marker!r} expected 'We', got {res_item['text']}"
+    # ...but a dash inside a sentence is still a continuation
+    res_dash = wi.polish("we should go", mode="polished", style="professional", preceding_text="I think - ")
+    assert res_dash["text"].startswith("we should go"), f"Expected lowercase after an inline dash, got {res_dash['text']}"
+
     # 3. Duplicate terminal punctuation prevention
     res_dup = wi.polish("thanks very much.", mode="polished", style="professional", following_text=".")
     print(f"[3] Duplicate Punctuation Suppression:\n    Following: '.'\n    Result:    '{res_dup['text']}'")

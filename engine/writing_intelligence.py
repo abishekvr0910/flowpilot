@@ -1313,6 +1313,11 @@ class WritingIntelligence:
             p_tail = preceding_text.rstrip()
             if p_tail and p_tail[-1] not in (".", "!", "?", ":", "\n", "\r"):
                 is_mid_sentence = True
+            # A list item or table cell starts a new sentence: "- ", "* ", "• ", "> ",
+            # "# " or "1) " alone on its line, or a cell after "|".
+            last_line = preceding_text.splitlines()[-1] if preceding_text.splitlines() else ""
+            if re.fullmatch(r"\s*(?:[-*\u2022>#]+|\d+[.)])\s*", last_line) or p_tail.endswith("|"):
+                is_mid_sentence = False
 
         if style != "terminal" and not is_cli_cmd and not is_camel_case and not is_snake_case and not is_scoped_symbol:
             if is_mid_sentence:
