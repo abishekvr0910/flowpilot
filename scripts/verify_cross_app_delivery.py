@@ -125,9 +125,11 @@ def classify_focus(samples: List[int], target_hwnd: int, flowpilot_pids, pid_of=
     others = [h for h in samples if h != target_hwnd]
     if not others:
         return "kept"
-    if any(h == 0 or pid_of(h) in flowpilot_pids for h in others):
+    if any(h and pid_of(h) in flowpilot_pids for h in others):
         return "lost-to-flowpilot"
-    return "desktop-in-use"
+    if any(h for h in others):  # another app's window; a blank sample is its focus change
+        return "desktop-in-use"
+    return "lost-to-flowpilot"  # only blank samples: nothing else explains the lost focus
 
 
 def process_tree_pids(pid: int) -> set:

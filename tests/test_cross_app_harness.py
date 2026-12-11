@@ -42,6 +42,11 @@ def test_an_unknown_foreground_is_not_counted_as_kept():
     assert classify([TARGET, 0, TARGET]) == "lost-to-flowpilot"
 
 
+def test_a_blank_foreground_during_another_apps_takeover_is_desktop_in_use():
+    # Windows reports no foreground window while focus moves to another app.
+    assert classify([TARGET, 0, OTHER_APP, TARGET]) == "desktop-in-use"
+
+
 def test_keys_are_never_sent_unless_the_target_holds_the_foreground(monkeypatch):
     sent = []
     monkeypatch.setattr(harness, "tap", sent.append)
