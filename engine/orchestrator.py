@@ -47,11 +47,12 @@ def injection_completion_timing(
 #: shorter recording saves no time.
 SINGLE_WINDOW_SEC = 30.0
 
-#: Pre-decoding a pause checkpoint only pays off for recordings longer than one window.
-#: Starting earlier wastes decodes, and a decode still in flight at stop time holds
-#: the model and delays the final one (measured 2026-12-11 with large-v3-turbo: final
-#: decode 477-1,071 ms instead of 443 ms).
-PREFIX_PREDECODE_MIN_SEC = 20.0
+#: Pre-decoding starts early even though a checkpoint only finalizes audio longer than one
+#: window: the pre-decodes keep a laptop GPU out of its idle clock state, and a decode
+#: after a few idle seconds is much slower (measured 2026-12-11, RTX 3050: base 73-106 ms
+#: back to back vs 237-378 ms after 6 s idle; turbo 430 vs 648-770 ms). Starting at 20 s
+#: instead moved the packaged default's stop-to-text p50 from 275 ms to 515 ms.
+PREFIX_PREDECODE_MIN_SEC = 2.8
 
 
 def should_predecode(recorded_seconds: float) -> bool:

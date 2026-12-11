@@ -201,20 +201,18 @@ class TestWisprLeapfrogUpgrades(unittest.TestCase):
         self.assertFalse(should_finalize_with_checkpoint(None, long))
         self.assertFalse(should_finalize_with_checkpoint(cp, b"RIFF....WAVE"))
 
-    def test_short_dictation_is_never_predecoded(self):
-        """A checkpoint only finalizes audio longer than one Whisper window, so pre-decoding
-        a short dictation is wasted work. Measured 2026-12-11 with large-v3-turbo on the GPU:
-        an in-flight pre-decode held the model when recording stopped and pushed the final
-        decode from 443 ms to 477-1,071 ms. Pre-decoding starts only once a recording is
-        long enough that its checkpoint can be ready before the window is exceeded.
+    def test_predecoding_starts_early_to_keep_the_gpu_warm(self):
+        """Pre-decodes during recording keep a laptop GPU out of its idle clock state.
+        Measured 2026-12-11 (RTX 3050): base decodes in 73-106 ms back to back but 237-378 ms
+        after 6 s idle; delaying pre-decoding to 20 s doubled the packaged default's
+        stop-to-text p50 (275 -> 515 ms). Pre-decoding starts once a few seconds are recorded.
         """
-        from engine.orchestrator import PREFIX_PREDECODE_MIN_SEC, SINGLE_WINDOW_SEC, should_predecode
+        from engine.orchestrator import PREFIX_PREDECODE_MIN_SEC, should_predecode
 
-        self.assertLess(PREFIX_PREDECODE_MIN_SEC, SINGLE_WINDOW_SEC)
-        self.assertFalse(should_predecode(5.0))
-        self.assertFalse(should_predecode(PREFIX_PREDECODE_MIN_SEC - 0.1))
-        self.assertTrue(should_predecode(PREFIX_PREDECODE_MIN_SEC))
-        self.assertTrue(should_predecode(SINGLE_WINDOW_SEC + 10))
+        self.assertLessEqual(PREFIX_PREDECODE_MIN_SEC, 3.0)
+        self.assertFalse(should_predecode(1.0))
+        self.assertTrue(should_predecode(3.0))
+        self.assertTrue(should_predecode(45.0))
 
     def test_prompt_glossary_echo_is_removed(self):
         """large-v3-turbo sometimes continues the prompt instead of transcribing: with the
