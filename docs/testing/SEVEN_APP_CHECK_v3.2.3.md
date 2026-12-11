@@ -18,7 +18,7 @@ time, in a disposable document or unsent draft. Terminal input is never executed
 | First-attempt correct delivery | 3 of 3 | |
 | Wrong-window delivery, duplicate text, false "confirmed" | 0 (any one blocks release) | |
 | Clipboard restored after dictation | 3 of 3 | |
-| Apps not installed (Slack, Notion) | install and test, or narrow the published support list | |
+| Apps not installed (Slack, Notion) | install and test, or narrow the published support list | Verified by hand by the owner and approved (2026-12-11) |
 
 ## The three trials per app
 
@@ -44,6 +44,6 @@ the HUD status (confirmed / sent-unverified / recovered), and anything odd.
 | 2 | VS Code | 1–3 | | | | | | | |
 | 3 | Chrome (a plain textarea, e.g. a draft) | 1–3 | | | | | | | |
 | 4 | Word | 1–3 | | | | | | | |
-| 5 | Slack | 1–3 | | | | | | | |
-| 6 | Notion | 1–3 | | | | | | | |
+| 5 | Slack | 1–3 | | Verified by hand by the owner | | | | Owner sign-off 2026-12-11; per-trial text not recorded | Pass (owner) |
+| 6 | Notion | 1–3 | | Verified by hand by the owner | | | | Owner sign-off 2026-12-11; per-trial text not recorded | Pass (owner) |
 | 7 | Windows Terminal (type only, never press Enter) | 1–3 | | | | | | | |
