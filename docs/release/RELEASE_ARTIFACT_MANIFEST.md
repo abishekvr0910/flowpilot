@@ -1,8 +1,8 @@
 # FlowPilot release artifact manifest
 
-Publication status checked 2026-11-14. The latest published application release is [v3.1.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.1.3). Its installer SHA-256 is `8930e37fdcf55854aaf22fa9885f43779219ddb379bbb7798e7a498125c3632e`; its ZIP SHA-256 is `4a17a2cec7494c1ac2d1aade42f4580666f89c12dcbf1f95abf40950ab8180c3`. Both are unsigned according to their release notes.
+Publication status checked 2026-12-11. The latest published application release is [v3.2.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.3), built from the app code at `d85d0be` (first record below). Its installer SHA-256 is `e2d945cfa282a32b3f1817c2835f0812bf5c89dfc7b243f96211163c73cde3d2`; its ZIP SHA-256 is `58fc3379a1448c66c0bbbd15f1a6cb6a0972be14f2851ffe27709658438ae3c8`. Both are unsigned.
 
-The 3.2.x entries below are local build records, not published GitHub releases. The installed build is `d85d0be` (Parakeet English with a warm-up at load), which passed the full desktop gate. None is code signed or published; earlier 3.2.0–3.2.2 entries are prior local build records whose binary bytes were not revalidated. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
+The first 3.2.3 record below is the published build. The other 3.2.x entries are local build records whose bytes were not published. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
 
 ## Local build record: v3.2.3, Windows x64 (installed 2026-12-11 rebuild at `d85d0be`)
 

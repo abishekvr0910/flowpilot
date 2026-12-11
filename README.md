@@ -19,7 +19,9 @@ macOS is Apple's desktop operating system; it is separate from iOS/iPadOS.
 
 ## Current status
 
-As checked on November 14, 2026, the latest published Windows download is [v3.1.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.1.3). Its installer and ZIP are unsigned. Source is version **3.2.3** and includes later changes; local build records for 3.2.x do not establish a published release. See the [artifact manifest](docs/release/RELEASE_ARTIFACT_MANIFEST.md) for the distinction and checksums.
+The latest Windows download is [v3.2.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.3). The installer and ZIP are **unsigned**, so Windows may warn you before running them; compare the SHA-256 checksum on the release page first. See the [artifact manifest](docs/release/RELEASE_ARTIFACT_MANIFEST.md) for checksums.
+
+**Dictating in English?** Choose the `parakeet-en` model in Settings after installing (a one-time 731 MB download). In tests on a laptop with an NVIDIA GPU it was faster and more accurate than the default Whisper base model; CPU-only speed has not been measured.
 
 FlowPilot has working dictation, formatting, recovery, model setup, and desktop tools. Broad editor compatibility, speech quality across speakers, and release readiness require continued measurement. The [scope](docs/scope/index.md) and [project status](docs/STATUS.md) track these limits.
 
