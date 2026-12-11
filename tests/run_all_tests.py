@@ -103,6 +103,7 @@ TESTS = [
     ("Local API Attack Surface: Rebinding, Traversal & WebSocket Guards", "tests/test_api_attack_surface.py"),
     ("GPU Accuracy Mode: Turbo on CUDA, Never on CPU", "tests/test_gpu_accuracy_mode.py"),
     ("Meeting Summaries by a Local Model: Grounding, Fallback & Loopback", "tests/test_meeting_summarizer.py"),
+    ("Cross-App Harness Safety: No Keys Into Other Apps", "tests/test_cross_app_harness.py"),
 ]
 
 

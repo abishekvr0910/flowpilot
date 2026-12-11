@@ -62,6 +62,10 @@ def check():
     for path in paths:
         if not (ROOT / path).is_file():
             errors.append(f"tests/run_all_tests.py: missing {path}")
+        elif "__main__" not in read(path):
+            # The runner executes each file directly; without a main block nothing runs
+            # and the suite reports a pass with zero tests.
+            errors.append(f"{path}: registered suite has no __main__ block, so it runs no tests")
 
     # Dated historical evidence keeps its original context. This check covers
     # maintained entry points, not deleted historical artifacts or remote URLs.

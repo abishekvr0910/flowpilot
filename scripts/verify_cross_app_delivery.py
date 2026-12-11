@@ -112,6 +112,40 @@ def tap(vks: List[int]) -> None:
     HotkeyDriver().tap(vks)
 
 
+def tap_into(hwnd: Optional[int], vks: List[int]) -> bool:
+    """Press keys only while ``hwnd`` verifiably holds the foreground; never into another app."""
+    if not hwnd or not focus(hwnd) or win32gui.GetForegroundWindow() != hwnd:
+        return False
+    tap(vks)
+    return True
+
+
+def classify_focus(samples: List[int], target_hwnd: int, flowpilot_pids, pid_of=pid_of) -> str:
+    """'kept', 'lost-to-flowpilot' (a product failure) or 'desktop-in-use' (another app in front)."""
+    others = [h for h in samples if h != target_hwnd]
+    if not others:
+        return "kept"
+    if any(h == 0 or pid_of(h) in flowpilot_pids for h in others):
+        return "lost-to-flowpilot"
+    return "desktop-in-use"
+
+
+def process_tree_pids(pid: int) -> set:
+    try:
+        proc = psutil.Process(pid)
+        return {pid} | {c.pid for c in proc.children(recursive=True)}
+    except psutil.Error:
+        return {pid}
+
+
+def stop_process_tree(pid: int) -> None:
+    for p in sorted(process_tree_pids(pid), reverse=True):
+        try:
+            psutil.Process(p).kill()
+        except psutil.Error:
+            pass
+
+
 def close_window(hwnd: Optional[int]) -> None:
     if hwnd and win32gui.IsWindow(hwnd):
         win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
@@ -255,8 +289,7 @@ def _console_target(name: str, launcher: List[str], shell: str, marker: str, by_
 
     def cleanup():
         if hwnd and win32gui.IsWindow(hwnd):
-            focus(hwnd)
-            tap([0x1B])  # Esc clears the prompt line; nothing is ever submitted
+            tap_into(hwnd, [0x1B])  # Esc clears the prompt line; nothing is ever submitted
         for pid in (shell_pid, proc.pid):
             try:
                 if pid:
@@ -305,9 +338,8 @@ def target_git_bash(work: Path) -> Target:
     time.sleep(1.5)
 
     def finish():
-        focus(hwnd)
-        tap([0x0D])  # Enter submits to `read` only; no shell command runs
-        time.sleep(1.0)
+        if tap_into(hwnd, [0x0D]):  # Enter submits to `read` only; no shell command runs
+            time.sleep(1.0)
 
     def cleanup():
         try:
@@ -355,7 +387,7 @@ def load_clips() -> List[dict]:
              "reference": items[cid]["formatted_reference"]} for cid in CLIPS]
 
 
-def run_trial(target: Target, clip: dict, playback: dict, hotkey: List[int]) -> dict:
+def run_trial(target: Target, clip: dict, playback: dict, hotkey: List[int], flowpilot_pids=frozenset()) -> dict:
     target.reset()
     before = target.readback()
     clipboard.write_text(SENTINEL, exclude_from_history=False)  # an ordinary user copy
@@ -396,6 +428,14 @@ def run_trial(target: Target, clip: dict, playback: dict, hotkey: List[int]) -> 
     while time.monotonic() < deadline:
         fg_samples.append(win32gui.GetForegroundWindow())
         time.sleep(0.1)
+    focus_state = classify_focus(fg_samples, target.hwnd, flowpilot_pids)
+    if focus_state == "desktop-in-use":
+        # Someone else's window came to the front. Press nothing more, and do not score it.
+        intruders = sorted({f"{h}:{win32gui.GetClassName(h) if h and win32gui.IsWindow(h) else '?'}"
+                            for h in fg_samples if h != target.hwnd})
+        return {"target": target.name, "clip": clip["id"], "result": "DESKTOP IN USE",
+                "detail": "another application took the foreground during the trial",
+                "foreground_intruders": intruders}
     target.finish()
     after = target.readback()
     added = inserted_text(before, after)
@@ -404,7 +444,7 @@ def run_trial(target: Target, clip: dict, playback: dict, hotkey: List[int]) -> 
     wer = calculate_wer(clip["reference"], added.strip(), "en") if added.strip() else 1.0
     clip_after = clipboard.capture().text() or ""
     restored = clip_after == SENTINEL
-    focus_kept = all(h == target.hwnd for h in fg_samples)
+    focus_kept = focus_state == "kept"
     intruders = sorted({f"{h}:{win32gui.GetClassName(h) if h and win32gui.IsWindow(h) else '?'}"
                         for h in fg_samples if h != target.hwnd})
     if play_error:
@@ -413,7 +453,7 @@ def run_trial(target: Target, clip: dict, playback: dict, hotkey: List[int]) -> 
     ok = bool(got) and wer <= 0.25 and not unspoken and focus_kept
     return {"target": target.name, "clip": clip["id"], "reference": clip["reference"],
             "delivered": added.strip()[:200], "wer": round(wer, 3), "unspoken": unspoken,
-            "clipboard_restored": restored, "clipboard_after": clip_after[:80], "focus_kept": focus_kept,
+            "clipboard_restored": restored, "focus_kept": focus_kept,
             "foreground_intruders": intruders, "playback_retries": len(play_retries),
             "result": "PASS" if ok else "FAIL"}
 
@@ -425,6 +465,7 @@ def main() -> int:
     parser.add_argument("--launch", choices=("exe", "source"), default="exe",
                         help="exe tests the packaged build; source runs desktop_app.py with console logs")
     args = parser.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)
 
     keys = [k for k in (args.only.split(",") if args.only else TARGETS) if k]
     capture = find_audio_device_by_name("CABLE Output", "input")
@@ -457,7 +498,11 @@ def main() -> int:
                     print(f"[NOT RUN] {key}: window did not appear")
                     continue
                 for clip in clips:
-                    row = run_trial(target, clip, playback, hotkey)
+                    # A copy the owner made since the last trial is theirs: restore that one at the end.
+                    current = clipboard.capture()
+                    if (current.text() or "") != SENTINEL:
+                        user_clipboard = current
+                    row = run_trial(target, clip, playback, hotkey, process_tree_pids(fp_proc.pid))
                     results.append(row)
                     print(f"[{row['result']:>4}] {row['target']:<30} {row.get('clip','')}  wer={row.get('wer')}  "
                           f"clipboard={row.get('clipboard_restored')}  focus={row.get('focus_kept')}  "
@@ -473,23 +518,23 @@ def main() -> int:
                         print(f"[cleanup] {key}: {exc}")
                 time.sleep(1.0)
     finally:
-        try:
-            fp_proc.terminate()
-            fp_proc.wait(timeout=10)
-        except Exception:
-            fp_proc.kill()
-        clipboard.write_snapshot(user_clipboard)
+        stop_process_tree(fp_proc.pid)
+        current = clipboard.capture()
+        if (current.text() or "") == SENTINEL:  # never overwrite a copy made after the last trial
+            clipboard.write_snapshot(user_clipboard)
 
     passed = sum(1 for r in results if r["result"] == "PASS")
     trials = sum(1 for r in results if r["result"] in ("PASS", "FAIL"))
+    in_use = sum(1 for r in results if r["result"] == "DESKTOP IN USE")
     report = {"timestamp": stamp, "model": args.model,
               "flowpilot": "dist/FlowPilot/FlowPilot.exe" if args.launch == "exe" else "desktop_app.py (source)",
               "audio_route": "CABLE Input -> CABLE Output (recorded clips; no physical microphone)",
-              "passed": passed, "trials": trials, "results": results}
+              "passed": passed, "trials": trials, "not_scored_desktop_in_use": in_use, "results": results}
     out = EVIDENCE_DIR / f"{stamp}-cross-app.json"
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\n{passed}/{trials} trials passed. Report: {out.relative_to(ROOT)}")
-    return 0 if trials and passed == trials else 1
+    print(f"\n{passed}/{trials} trials passed; {in_use} not scored (desktop in use). "
+          f"Report: {out.relative_to(ROOT)}")
+    return 0 if trials and passed == trials and not in_use else 1
 
 
 if __name__ == "__main__":
