@@ -29,6 +29,10 @@ class _UpdateResultRelay(QObject):
     result_ready = Signal(dict)
 
 from engine.stt_engine import ACCURACY_MODEL
+from engine.parakeet_engine import PARAKEET_MODEL_ID
+
+PARAKEET_LABEL = f"{PARAKEET_MODEL_ID} — English only, transcribes while you speak"
+PARAKEET_DOWNLOAD_LABEL = "Download Parakeet English Model (731 MB)"
 from engine.language_registry import LanguageRegistry
 from engine.personalization import PersonalizationEngine
 from engine.hotkey_service import Win32HotkeyService, parse_hotkey_string
@@ -199,9 +203,11 @@ class SettingsDialog(QDialog):
             f"medium — largest option{' (download required)' if not has_med_w else ' (installed)'}"
         ])
         self._add_accuracy_mode_option(STTEngine)
+        self._add_parakeet_option(STTEngine)
         current_model = self.config.get("local_model_size", "base")
         for i in range(self.combo_model.count()):
-            if current_model in self.combo_model.itemText(i):
+            # Compare the model name before the dash: "tiny — smallest model" contains "small".
+            if self.combo_model.itemText(i).split(" — ")[0] == current_model:
                 self.combo_model.setCurrentIndex(i)
                 break
         vbox.addWidget(self.combo_model)
@@ -285,6 +291,14 @@ class SettingsDialog(QDialog):
         self.btn_download_small.setVisible(False)
         self.btn_download_small.clicked.connect(lambda: self._start_model_download("small"))
         vbox.addWidget(self.btn_download_small)
+
+        self.btn_download_parakeet = QPushButton(PARAKEET_DOWNLOAD_LABEL)
+        self.btn_download_parakeet.setStyleSheet(
+            "background-color: #2563EB; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px; margin-top: 6px;"
+        )
+        self.btn_download_parakeet.setVisible(False)
+        self.btn_download_parakeet.clicked.connect(lambda: self._start_model_download(PARAKEET_MODEL_ID))
+        vbox.addWidget(self.btn_download_parakeet)
 
         self.progress_download_small = QProgressBar()
         self.progress_download_small.setRange(0, 100)
@@ -842,7 +856,16 @@ class SettingsDialog(QDialog):
             from engine.stt_engine import STTEngine
             selected_small = self.combo_model.currentText().startswith("small")
             needs_download = selected_small and not STTEngine.is_model_available("small")
-            if needs_download:
+            selected_parakeet = self.combo_model.currentText().startswith(PARAKEET_MODEL_ID)
+            needs_parakeet = selected_parakeet and not STTEngine.is_model_available(PARAKEET_MODEL_ID)
+            if hasattr(self, "btn_download_parakeet"):
+                self.btn_download_parakeet.setVisible(needs_parakeet or (
+                    is_downloading and self._active_download_size == PARAKEET_MODEL_ID))
+            if needs_parakeet:
+                self.lbl_model_guidance.setText("Download the Parakeet English model below before saving this selection.")
+            elif selected_parakeet and language != "en":
+                self.lbl_model_guidance.setText("Parakeet transcribes English only; other languages use the base model.")
+            elif needs_download:
                 self.lbl_model_guidance.setText("Download the small model below before saving this selection.")
             elif language == "en":
                 self.lbl_model_guidance.setText("For English accuracy, try the small model with Thorough word search.")
@@ -981,9 +1004,14 @@ class SettingsDialog(QDialog):
             self.btn_download_tamil_specialist.setEnabled(False)
         self.btn_download_small.setEnabled(False)
 
+        if hasattr(self, "btn_download_parakeet"):
+            self.btn_download_parakeet.setEnabled(False)
         if target_size == "indicconformer-ta":
             self.btn_download_tamil_specialist.setText("Downloading Tamil Specialist (131 MB)...")
             status_msg = "Connecting to FlowPilot GitHub release (models-v1)..."
+        elif target_size == PARAKEET_MODEL_ID:
+            self.btn_download_parakeet.setText("Downloading Parakeet English model...")
+            status_msg = "Connecting to Hugging Face model repository..."
         else:
             self.btn_download_small.setText("Downloading model...")
             status_msg = "Connecting to Hugging Face model repository..."
@@ -1025,11 +1053,18 @@ class SettingsDialog(QDialog):
             self.btn_download_tamil_specialist.setText("Download Tamil Specialist Model — IndicConformer (131 MB)")
         self.btn_download_small.setEnabled(True)
         self.btn_download_small.setText("Download Multilingual Model (461 MB)")
+        if hasattr(self, "btn_download_parakeet"):
+            self.btn_download_parakeet.setEnabled(True)
+            self.btn_download_parakeet.setText(PARAKEET_DOWNLOAD_LABEL)
         if hasattr(self, "btn_cancel_download"):
             self.btn_cancel_download.setVisible(False)
             self.btn_cancel_download.setEnabled(True)
 
         if success:
+            if target_size == PARAKEET_MODEL_ID:
+                idx = self._parakeet_index()
+                if idx >= 0:
+                    self.combo_model.setItemText(idx, PARAKEET_LABEL + " (installed)")
             if target_size == "small":
                 for i in range(self.combo_model.count()):
                     if self.combo_model.itemText(i).startswith("small"):
@@ -1049,6 +1084,27 @@ class SettingsDialog(QDialog):
             else:
                 self.lbl_download_status.setText(f"Download error: {message}")
                 self.lbl_download_status.setStyleSheet("font-size: 11px; color: #EF4444;")
+
+    def _add_parakeet_option(self, stt_engine) -> None:
+        """Offer Parakeet for English; disabled when its runtime is missing from this build."""
+        from engine.parakeet_engine import runtime_available
+        installed = stt_engine.is_model_available(PARAKEET_MODEL_ID)
+        suffix = " (installed)" if installed else " (download required)"
+        self.combo_model.addItem(PARAKEET_LABEL + suffix)
+        idx = self.combo_model.count() - 1
+        self.combo_model.setItemData(idx, (
+            "NVIDIA Parakeet Unified EN 0.6B through transcribe.cpp. Runs on any GPU through Vulkan, "
+            "or on the CPU, and transcribes while you speak. English only."), Qt.ToolTipRole)
+        if not runtime_available():
+            item = self.combo_model.model().item(idx)
+            if item is not None:
+                item.setEnabled(False)
+
+    def _parakeet_index(self) -> int:
+        for i in range(self.combo_model.count()):
+            if self.combo_model.itemText(i).startswith(PARAKEET_MODEL_ID):
+                return i
+        return -1
 
     def _add_accuracy_mode_option(self, stt_engine) -> None:
         """Offer large-v3-turbo on the GPU; disabled, with the reason, until it can run."""
@@ -1084,6 +1140,17 @@ class SettingsDialog(QDialog):
         if ACCURACY_MODEL in model_text and not self._accuracy_mode_ready:
             QMessageBox.warning(self, "Accuracy mode unavailable", self._accuracy_mode_hint)
             return
+        if model_text.startswith(PARAKEET_MODEL_ID):
+            from engine.parakeet_engine import runtime_available
+            from engine.stt_engine import STTEngine
+            if not runtime_available():
+                QMessageBox.warning(self, "Parakeet unavailable", (
+                    "This copy of FlowPilot cannot load the Parakeet runtime (transcribe.cpp). "
+                    "Choose another speech model."))
+                return
+            if not STTEngine.is_model_available(PARAKEET_MODEL_ID):
+                QMessageBox.warning(self, "Speech model required", "Download the Parakeet English model before saving.")
+                return
         if (self._model_chosen_by_user and model_text.startswith("small")
                 and self._initial_config.get("local_model_size") != "small"):
             from engine.stt_engine import STTEngine
@@ -1105,6 +1172,8 @@ class SettingsDialog(QDialog):
         self.config["beam_size"] = self.combo_word_search.currentData()
         if ACCURACY_MODEL in model_text:
             self.config["local_model_size"] = ACCURACY_MODEL
+        elif model_text.startswith(PARAKEET_MODEL_ID):
+            self.config["local_model_size"] = PARAKEET_MODEL_ID
         elif "tiny" in model_text:
             self.config["local_model_size"] = "tiny"
         elif "base" in model_text:

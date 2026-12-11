@@ -18,6 +18,8 @@ REQUIRED_NOTICES = (
     "licenses/models/OpenAI-Whisper-LICENSE.txt",
     "licenses/models/Silero-VAD-LICENSE.txt",
     "licenses/models/AI4Bharat-IndicConformer-LICENSE.txt",
+    "licenses/models/NVIDIA-Parakeet-Unified-EN-LICENSE.txt",
+    "licenses/models/NVIDIA-Parakeet-Unified-EN-NOTICE.txt",
     "licenses/companions/SondeR-Cat-LICENSE.txt",
     "licenses/companions/SondeR-Cat-NOTICE.txt",
     "licenses/python/MANIFEST.json",

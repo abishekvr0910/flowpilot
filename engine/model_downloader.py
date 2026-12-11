@@ -103,6 +103,19 @@ MODEL_REGISTRY: Dict[str, List[ModelFileSpec]] = {
 }
 
 
+def _parakeet_specs() -> List[ModelFileSpec]:
+    from engine import parakeet_engine as pe
+    return [ModelFileSpec(
+        name=pe.MODEL_FILENAME,
+        url=f"https://huggingface.co/{pe.MODEL_REPO}/resolve/{pe.MODEL_REVISION}/{pe.MODEL_FILENAME}",
+        size=pe.MODEL_BYTES,
+        sha256=pe.MODEL_SHA256,
+    )]
+
+
+MODEL_REGISTRY["parakeet-en"] = _parakeet_specs()
+
+
 def get_model_specs(size: str = "small") -> List[ModelFileSpec]:
     """Returns the expected file specifications for a given model size."""
     size_clean = str(size).strip().lower()
@@ -137,7 +150,13 @@ def get_target_model_dir(size: str = "small") -> Path:
     size_clean = str(size).strip().lower()
     get_model_specs(size_clean)
 
-    dir_name = f"indicconformer-{size_clean.split('-')[-1]}" if size_clean.startswith("indicconformer") else f"faster-whisper-{size_clean}"
+    if size_clean.startswith("indicconformer"):
+        dir_name = f"indicconformer-{size_clean.split('-')[-1]}"
+    elif size_clean == "parakeet-en":
+        from engine.parakeet_engine import MODEL_DIR_NAME
+        dir_name = MODEL_DIR_NAME
+    else:
+        dir_name = f"faster-whisper-{size_clean}"
 
     env_dir = os.environ.get("FLOWPILOT_MODEL_DIR")
     if env_dir:

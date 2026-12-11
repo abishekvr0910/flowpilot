@@ -63,6 +63,46 @@ def resample_audio(audio: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarra
         return np.column_stack(channels).astype(np.float32)
     return np.interp(target_times, orig_times, work).astype(np.float32)
 
+TARGET_SR = 16000
+
+
+def _mono(recording: np.ndarray) -> np.ndarray:
+    if recording.ndim == 2 and recording.shape[1] > 1:
+        recording = recording.mean(axis=1)
+    return np.ascontiguousarray(recording.reshape(-1), dtype=np.float32)
+
+
+def _raw_start_for(from_k: int, sr: int) -> int:
+    """First capture-rate sample that 16 kHz sample `from_k` and its filter window depend on."""
+    half = 0
+    if sr > TARGET_SR:
+        half = (len(_get_lowpass_kernel(sr, TARGET_SR)) - 1) // 2
+    return max(0, (int(from_k) * sr) // TARGET_SR - half - 1)
+
+
+def pcm16k_segment(raw_tail: np.ndarray, tail_start: int, n_total: int, sr: int, from_k: int) -> np.ndarray:
+    """16 kHz samples k >= from_k of a capture-rate recording, on a fixed timeline.
+
+    Sample k is read at source position k * sr / 16000 from the anti-aliased signal,
+    which depends only on the source samples around it. So a sample computed while
+    recording equals the same sample computed at stop, as long as it lies more than the
+    filter's half-width before the end (the stream's hold-back covers that). Resampling
+    each snapshot whole cannot promise this: its timeline depends on the snapshot length.
+    `raw_tail` holds the source samples from `tail_start` (from _raw_start_for) to `n_total`.
+    """
+    from_k = int(from_k)
+    if sr == TARGET_SR:
+        return np.ascontiguousarray(raw_tail[max(0, from_k - tail_start):], dtype=np.float32)
+    k_end = ((n_total - 1) * TARGET_SR) // sr + 1 if n_total > 0 else 0
+    if from_k >= k_end or len(raw_tail) == 0:
+        return np.empty(0, dtype=np.float32)
+    work = raw_tail.astype(np.float32, copy=False)
+    if sr > TARGET_SR and len(work) > 16:
+        work = np.convolve(work, _get_lowpass_kernel(sr, TARGET_SR), mode="same").astype(np.float32)
+    positions = np.arange(from_k, k_end, dtype=np.float64) * (sr / TARGET_SR) - tail_start
+    return np.interp(positions, np.arange(len(work), dtype=np.float64), work).astype(np.float32)
+
+
 class AudioRecorder:
     CAPTURE_STALL_SECONDS = 2.0
     STREAM_CLOSE_SECONDS = 1.0
@@ -77,6 +117,9 @@ class AudioRecorder:
         self.is_muted = False
         self.audio_frames = []
         self.last_audio_array: Optional[np.ndarray] = None
+        # The same recording at the capture rate, for streaming decoders (see pcm16k_segment).
+        self.last_capture_array: Optional[np.ndarray] = None
+        self.last_capture_rate = sample_rate
         self.stream: Optional[sd.InputStream] = None
         self.level_callback: Optional[Callable[[float], None]] = None
         self._lock = threading.RLock()
@@ -461,7 +504,7 @@ class AudioRecorder:
                     self._preroll_buffer.clear()
                 else:
                     self.audio_frames = []
-                self.last_audio_array = None
+                self.last_audio_array = self.last_capture_array = None
                 self.is_recording = True
                 print(f"[Audio] Recording started with hot stream (pre-roll: {len(self.audio_frames)} chunks)...")
                 return
@@ -477,7 +520,7 @@ class AudioRecorder:
                 self._preroll_buffer.clear()
             else:
                 self.audio_frames = []
-            self.last_audio_array = None
+            self.last_audio_array = self.last_capture_array = None
             self.is_recording = True
 
             try:
@@ -512,12 +555,12 @@ class AudioRecorder:
                         health_error = self.capture_health_error()
                 if health_error:
                     self.audio_frames = []
-                    self.last_audio_array = None
+                    self.last_audio_array = self.last_capture_array = None
                     raise RuntimeError(health_error)
 
                 if not self.audio_frames:
                     print("[Audio] No audio frames captured.")
-                    self.last_audio_array = None
+                    self.last_audio_array = self.last_capture_array = None
                     return None
 
                 # Concatenate frames and downmix multi-channel WASAPI capture to mono if needed
@@ -530,8 +573,11 @@ class AudioRecorder:
                 duration = len(recording) / self.capture_sample_rate
                 if duration < 0.3:
                     print(f"[Audio] Recording too short ({duration:.2f}s). Ignoring.")
-                    self.last_audio_array = None
+                    self.last_audio_array = self.last_capture_array = None
                     return None
+
+                self.last_capture_array = _mono(recording)
+                self.last_capture_rate = self.capture_sample_rate
 
                 # Resample to standard 16kHz if captured at fallback native rate
                 if self.capture_sample_rate != self.sample_rate:
@@ -630,6 +676,56 @@ class AudioRecorder:
         """Returns the last captured audio as a 1D float32 numpy array at 16kHz."""
         with self._lock:
             return getattr(self, "last_audio_array", None)
+
+    def get_pcm16k_since(self, from_k: int, final: bool = False) -> Optional[np.ndarray]:
+        """16 kHz samples from index `from_k` on, of the active recording or, with `final`,
+        of the last one. Each sample is the same whenever it is computed (pcm16k_segment)."""
+        with self._lock:
+            if final:
+                raw_all, sr = self.last_capture_array, self.last_capture_rate
+                if raw_all is None:
+                    return None
+                n_total = len(raw_all)
+                tail_start = min(n_total, _raw_start_for(from_k, sr))
+                raw_tail = raw_all[tail_start:]
+            else:
+                if not self.is_recording or not self.audio_frames:
+                    return None
+                sr = self.capture_sample_rate
+                n_total = sum(len(f) for f in self.audio_frames)
+                tail_start = min(n_total, _raw_start_for(from_k, sr))
+                tail, have = [], 0
+                for frame in reversed(self.audio_frames):
+                    if have >= n_total - tail_start:
+                        break
+                    tail.append(frame)
+                    have += len(frame)
+        if not final:
+            raw_tail = _mono(np.concatenate(tail[::-1], axis=0)) if tail else np.empty(0, np.float32)
+            raw_tail = raw_tail[len(raw_tail) - (n_total - tail_start):]
+        return pcm16k_segment(raw_tail, tail_start, n_total, sr, from_k)
+
+    def get_recent_audio(self, seconds: float) -> Optional[np.ndarray]:
+        """The last `seconds` of the active recording as 16kHz mono float32, copying only those frames."""
+        with self._lock:
+            if not self.is_recording or not self.audio_frames:
+                return None
+            needed = int(seconds * self.capture_sample_rate)
+            tail, have = [], 0
+            for frame in reversed(self.audio_frames):
+                tail.append(frame)
+                have += len(frame)
+                if have >= needed:
+                    break
+            cap_sr = self.capture_sample_rate
+            target_sr = self.sample_rate
+            ch = self.channels
+        recording = np.concatenate(tail[::-1], axis=0)[-needed:] if needed > 0 else np.empty((0,), np.float32)
+        if recording.ndim == 2 and recording.shape[1] > 1 and ch == 1:
+            recording = np.mean(recording, axis=1, keepdims=True).astype(np.float32)
+        if cap_sr != target_sr:
+            recording = resample_audio(recording, cap_sr, target_sr)
+        return np.ascontiguousarray(recording.squeeze(), dtype=np.float32).reshape(-1)
 
     def get_active_recording_snapshot(self) -> Optional[np.ndarray]:
         """Returns a non-destructive 16kHz mono float32 copy of audio captured so far during active recording."""

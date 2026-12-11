@@ -4,6 +4,7 @@ import io
 import os
 import sys
 import logging
+import time
 import re
 import threading
 from contextlib import contextmanager
@@ -232,6 +233,7 @@ class STTEngine:
         self.personalization = personalization or (PersonalizationEngine() if HAS_REGISTRY else None)
         self.budget_manager = PromptBudgetManager()
         self._local_model: Optional[Any] = None
+        self._parakeet: Optional[Any] = None
         self._active_model_size: Optional[str] = None
         self._active_model_target: Optional[str] = None
         self._active_model_key: Optional[str] = None
@@ -328,11 +330,20 @@ class STTEngine:
     @classmethod
     def is_model_available(cls, size: str) -> bool:
         """Checks if offline model directory and model.bin exist for the given size."""
+        from engine import parakeet_engine
+        if size == parakeet_engine.PARAKEET_MODEL_ID:
+            return parakeet_engine.find_model() is not None and parakeet_engine.runtime_available()
         resolved = cls.resolve_model_path(size)
         return bool(resolved and os.path.isdir(resolved) and os.path.isfile(os.path.join(resolved, "model.bin")))
 
     def preload_model(self):
         """Asynchronously preloads local models (Faster-Whisper and specialist ASR) on CPU off the GUI thread."""
+        if self.uses_parakeet(str(self.config.get("language") or "").strip().lower()):
+            try:
+                self._get_parakeet().load()  # Whisper loads later only if another language needs it
+                return
+            except Exception as e:
+                print(f"[STT Warning] Parakeet preload failed; preloading Whisper: {e}")
         try:
             with self._model_lock:
                 self._get_local_model()
@@ -372,6 +383,32 @@ class STTEngine:
         t = threading.Thread(target=_bg_preload, name=f"PreloadSpecialist-{language}", daemon=True)
         t.start()
 
+    def _get_parakeet(self):
+        if self._parakeet is None:
+            from engine.parakeet_engine import ParakeetEngine
+            self._parakeet = ParakeetEngine()
+        return self._parakeet
+
+    def uses_parakeet(self, language: Optional[str]) -> bool:
+        """English dictation runs on Parakeet when it is the chosen, installed model."""
+        from engine.parakeet_engine import PARAKEET_MODEL_ID
+        if self.config.get("local_model_size") != PARAKEET_MODEL_ID or language != "en":
+            return False
+        try:
+            return bool(self._get_parakeet().available())
+        except Exception:
+            return False
+
+    def start_parakeet_stream(self, language: Optional[str]):
+        """A Parakeet stream for this dictation, or None when Whisper will transcribe it."""
+        if not self.uses_parakeet(language):
+            return None
+        try:
+            return self._get_parakeet().start_stream()
+        except Exception as exc:
+            logger.warning("Parakeet stream unavailable; Whisper will transcribe: %s", exc)
+            return None
+
     @classmethod
     def gpu_ready(cls) -> bool:
         """True when an NVIDIA GPU and the CUDA 12 cuBLAS/cuDNN runtime are both usable."""
@@ -409,6 +446,9 @@ class STTEngine:
                 raise RuntimeError("STTEngine is shut down.")
 
             requested_size = self.config.get("local_model_size", "base")
+            from engine.parakeet_engine import PARAKEET_MODEL_ID
+            if requested_size == PARAKEET_MODEL_ID:
+                requested_size = GPU_ONLY_FALLBACK_MODEL  # Whisper serves non-English and fallbacks
             if requested_size != "base" and not self.is_model_available(requested_size) and self.is_model_available("base"):
                 print(f"[STT] Configured model '{requested_size}' not found locally. Gracefully falling back to bundled 'base'.")
                 requested_size = "base"
@@ -542,9 +582,16 @@ class STTEngine:
         Reclaims 500MB-1.5GB of host RAM without shutting down the engine permanently.
         A subsequent transcribe request automatically re-acquires the model.
         """
+        released_parakeet = False
+        if self._parakeet is not None and getattr(self._parakeet, "_model", None) is not None:
+            try:
+                self._parakeet.close()  # reloads on the next English dictation
+                released_parakeet = True
+            except Exception as exc:
+                logger.debug("Parakeet unload failed: %s", exc)
         with self._model_lock:
             if self._active_inferences > 0 or self._shutdown:
-                return False
+                return released_parakeet
             if self._local_model is not None:
                 del self._local_model
                 self._local_model = None
@@ -556,10 +603,15 @@ class STTEngine:
                 import gc
                 gc.collect()
                 return True
-            return False
+            return released_parakeet
 
     def shutdown(self):
         """Releases model ownership and prevents subsequent executions."""
+        if self._parakeet is not None:
+            try:
+                self._parakeet.close()
+            except Exception:
+                pass
         with self._model_lock:
             self._shutdown = True
             self._model_status = "unloaded"
@@ -637,6 +689,19 @@ class STTEngine:
                 import logging
                 logging.getLogger("FlowPilot.STTEngine").warning(f"Specialist ASR failed, falling back to Whisper: {e}")
 
+        if task == "transcribe" and self.uses_parakeet(lang):
+            try:
+                t0 = time.perf_counter()
+                pcm = self._as_pcm16k(audio_data)
+                text = self._get_parakeet().transcribe(pcm)
+                return {
+                    "text": text, "detected_language": "en", "engine": "parakeet_unified_en",
+                    "duration": round(len(pcm) / 16000.0, 3),
+                    "inference_time_sec": round(time.perf_counter() - t0, 4), "task": task,
+                }
+            except Exception as e:
+                logger.warning("Parakeet failed, falling back to Whisper: %s", e)
+
         strategy = self.config.get("biasing_strategy", "initial_prompt")
 
         if strategy == "hotwords":
@@ -673,6 +738,20 @@ class STTEngine:
             hotwords = None
 
         return self._transcribe_local(audio_data, initial_prompt, lang, task=task, hotwords=hotwords)
+
+    @staticmethod
+    def _as_pcm16k(audio_data: Union[bytes, np.ndarray]) -> np.ndarray:
+        """Mono 16 kHz float32 PCM from an array or WAV bytes."""
+        if isinstance(audio_data, np.ndarray):
+            return np.ascontiguousarray(audio_data.reshape(-1), dtype=np.float32)
+        import soundfile as sf
+        audio, sr = sf.read(io.BytesIO(audio_data), dtype="float32")
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        if sr != 16000:
+            from engine.audio_recorder import resample_audio
+            audio = resample_audio(audio, int(sr), 16000)
+        return np.ascontiguousarray(audio, dtype=np.float32)
 
     def _transcribe_local(
         self,

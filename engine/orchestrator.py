@@ -8,6 +8,7 @@ from engine.config import OBSOLETE_CLOUD_KEYS, get_config_dir, load_config, loca
 from engine.audio_recorder import AudioRecorder
 from engine.window_inspector import WindowInspector
 from engine.stt_engine import STTEngine
+from engine.parakeet_engine import StreamFeeder
 from engine.context_processor import ContextProcessor
 from engine.text_injector import TextInjector
 from engine.audio_ducker import AudioDucker
@@ -77,6 +78,35 @@ def should_finalize_with_checkpoint(checkpoint: Any, audio: Any) -> bool:
     if not isinstance(audio, np.ndarray):
         return False
     return len(audio) / 16000.0 > SINGLE_WINDOW_SEC
+
+
+#: Audio checked at stop to decide whether the speaker was still talking.
+STOP_TAIL_SEC = 0.25
+#: Voiced time in that tail (20 ms frames over the pause finder's threshold) that keeps the post-roll.
+STOP_TAIL_VOICED_SEC = 0.04
+
+
+def post_roll_for_stop(recent_audio: Any, configured_ms: float, is_silence_stop: bool) -> float:
+    """Milliseconds to keep recording after stop: only while speech is still going on.
+
+    The post-roll catches the end of a word cut off by an early key release. When the
+    last quarter second is already quiet there is nothing left to catch, and waiting
+    only delays the text.
+    """
+    if is_silence_stop:
+        return 0.0
+    try:
+        import numpy as np
+    except ImportError:  # pragma: no cover - numpy ships with the app
+        return configured_ms
+    if not isinstance(recent_audio, np.ndarray) or recent_audio.ndim != 1:
+        return configured_ms
+    tail = recent_audio[-int(STOP_TAIL_SEC * 16000):]
+    if len(tail) < int(STOP_TAIL_SEC * 16000):
+        return configured_ms
+    from engine import stt_engine
+    voiced = stt_engine.STTEngine.voiced_seconds(tail)
+    return configured_ms if voiced >= STOP_TAIL_VOICED_SEC else 0.0
 
 
 class AppState:
@@ -472,6 +502,7 @@ class FlowOrchestrator:
                     self.state = AppState.ERROR
                     self.is_processing = False
                 stop_event.set()
+                self._cancel_stream_feeder(active_session)
                 if self._auto_stop_timer:
                     self._auto_stop_timer.cancel()
                     self._auto_stop_timer = None
@@ -563,7 +594,59 @@ class FlowOrchestrator:
                                     "session_id": active_session.session_id,
                                 })
 
-        threading.Thread(target=prefix_predecoder, daemon=True, name="FlowPilot-PrefixPredecoder").start()
+        if self._uses_parakeet_stream(active_session):
+            self._start_stream_feeder(active_session, stop_event)
+        else:
+            threading.Thread(target=prefix_predecoder, daemon=True, name="FlowPilot-PrefixPredecoder").start()
+
+    def _uses_parakeet_stream(self, active_session: DictationSession) -> bool:
+        """English transcription on Parakeet is decoded while it is recorded."""
+        if getattr(active_session, "task", "transcribe") != "transcribe":
+            return False
+        uses = getattr(getattr(self, "stt", None), "uses_parakeet", None)
+        language = getattr(active_session, "language", getattr(self, "config", {}).get("language", "auto"))
+        try:
+            return bool(callable(uses) and uses(language))
+        except Exception:
+            return False
+
+    def _start_stream_feeder(self, active_session: DictationSession, stop_event: threading.Event) -> None:
+        language = getattr(active_session, "language", self.config.get("language", "auto"))
+
+        def start():
+            t0 = time.perf_counter()
+            stream = self.stt.start_parakeet_stream(language)
+            if stream is None:
+                return
+            feeder = StreamFeeder(stream, self.recorder.get_pcm16k_since, stop_event=stop_event)
+            with self._state_lock:
+                live = (active_session == self._current_session and self.state == AppState.RECORDING
+                        and not active_session.is_cancelled)
+                if live:
+                    active_session.parakeet_feeder = feeder
+                    feeder.start()
+            if not live:
+                feeder.cancel()
+                return
+            print(f"[Parakeet] Streaming started ({(time.perf_counter() - t0) * 1000:.0f} ms to open the stream).")
+
+        threading.Thread(target=start, daemon=True, name="FlowPilot-ParakeetStart").start()
+
+    def _take_stream_feeder(self, active_session: Optional[DictationSession]) -> Optional[StreamFeeder]:
+        with self._state_lock:
+            feeder = getattr(active_session, "parakeet_feeder", None) if active_session else None
+            if feeder is not None:
+                active_session.parakeet_feeder = None
+        return feeder
+
+    def _cancel_stream_feeder(self, active_session: Optional[DictationSession], wait: bool = True) -> None:
+        feeder = self._take_stream_feeder(active_session)
+        if feeder is None:
+            return
+        if wait:
+            feeder.cancel()
+        else:  # a cancel from the shortcut or the UI must not wait for a native decode
+            threading.Thread(target=feeder.cancel, daemon=True, name="FlowPilot-ParakeetCancel").start()
 
     def _discard_recording_for_call(self, active_session):
         """Use the complete cancellation lifecycle instead of stranding STOPPING."""
@@ -819,10 +902,12 @@ class FlowOrchestrator:
                 return
             if self._current_session:
                 self._current_session.cancel(reason)
+            cancelled_session = self._current_session
             self.state = AppState.CANCELLED
             self._stop_pending = False
             self.is_processing = False
 
+        self._cancel_stream_feeder(cancelled_session, wait=False)
         logger.info("Dictation cancelled (%s).", reason)
         if self._auto_stop_timer:
             self._auto_stop_timer.cancel()
@@ -886,16 +971,24 @@ class FlowOrchestrator:
             try:
                 # 1. Stop recorder and get audio data
                 t_cap_start = time.perf_counter()
-                post_roll = 0.0 if is_silence_stop else float(self.config.get("post_roll_ms", 150))
+                recent = None
+                if not is_silence_stop:
+                    get_recent = getattr(self.recorder, "get_recent_audio", None)
+                    try:
+                        recent = get_recent(STOP_TAIL_SEC) if callable(get_recent) else None
+                    except Exception as exc:
+                        logger.debug("Stop tail unavailable; keeping the post-roll: %s", exc)
+                post_roll = post_roll_for_stop(recent, float(self.config.get("post_roll_ms", 150)), is_silence_stop)
                 wav_bytes = self.recorder.stop_recording(post_roll_ms=post_roll)
                 audio_array = self.recorder.get_last_audio_array()
                 t_cap_end = time.perf_counter()
                 self.feedback.play_stop()
 
                 with self._state_lock:
-                    if active_session.is_cancelled or active_session != self._current_session:
-                        print(f"[Orchestrator] Session {active_session.session_id} cancelled during capture shutdown. Aborting.")
-                        return
+                    aborted = active_session.is_cancelled or active_session != self._current_session
+                if aborted:
+                    print(f"[Orchestrator] Session {active_session.session_id} cancelled during capture shutdown. Aborting.")
+                    return
 
                 if not wav_bytes:
                     print("[Orchestrator] Dictation was too brief or empty.")
@@ -941,7 +1034,24 @@ class FlowOrchestrator:
                 prefix_cp = getattr(active_session, "prefix_checkpoint", None)
                 merged_vocab = list(dict.fromkeys(list(self.config.get("custom_vocabulary", [])) + ctx_vocab)) if ctx_vocab else None
 
-                if should_finalize_with_checkpoint(prefix_cp, stt_input) and hasattr(self.stt, "transcribe_with_checkpoint"):
+                feeder = self._take_stream_feeder(active_session)
+                stream_text = None
+                if feeder is not None and audio_array is not None:
+                    decoded_sec = feeder.fed_samples / 16000.0
+                    t_finish = time.perf_counter()
+                    stream_text = feeder.finish(lambda k: self.recorder.get_pcm16k_since(k, final=True))
+                    print(f"[Parakeet] Stream finished in {(time.perf_counter() - t_finish) * 1000:.0f} ms; "
+                          f"{decoded_sec:.2f} of {len(audio_array) / 16000.0:.2f} s were fed while recording.")
+                elif self._uses_parakeet_stream(active_session):
+                    print("[Parakeet] No stream was attached; decoding the whole recording.")
+                if feeder is not None and stream_text is None:
+                    feeder.cancel()
+                if stream_text:
+                    stt_result = {
+                        "text": stream_text, "detected_language": "en",
+                        "engine": "parakeet_unified_en_stream", "task": stt_task,
+                    }
+                elif should_finalize_with_checkpoint(prefix_cp, stt_input) and hasattr(self.stt, "transcribe_with_checkpoint"):
                     stt_kwargs = {"task": stt_task, "language": stt_lang, "profile": stt_profile}
                     if merged_vocab:
                         stt_kwargs["custom_vocabulary"] = merged_vocab
@@ -1245,6 +1355,7 @@ class FlowOrchestrator:
                         self._schedule_idle_unloader()
                         self._schedule_idle_mic_backoff()
             finally:
+                self._cancel_stream_feeder(active_session)
                 # Ensure audio ducking is always cleanly restored
                 try:
                     self.ducker.stop_ducking()

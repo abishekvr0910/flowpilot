@@ -3,7 +3,7 @@
 import sys
 import os
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, copy_metadata
 
 block_cipher = None
 
@@ -31,13 +31,22 @@ if os.path.isdir('models/faster-whisper-base'):
     added_files.append(('models/faster-whisper-base', 'models/faster-whisper-base'))
 added_files += collect_data_files('faster_whisper')
 added_files += collect_data_files('onnxruntime')
+# Parakeet English runs on transcribe.cpp (MIT): its DLLs and contract stay in
+# transcribe_cpp_native/_native, where engine.parakeet_engine points the binding.
+added_files += collect_data_files('transcribe_cpp_native')
+added_files += copy_metadata('transcribe-cpp') + copy_metadata('transcribe-cpp-native')
 
 added_binaries = []
 added_binaries += collect_dynamic_libs('onnxruntime')
 added_binaries += collect_dynamic_libs('ctranslate2')
+added_binaries += collect_dynamic_libs('transcribe_cpp_native')
 
 hidden_imports = [
     'faster_whisper',
+    'transcribe_cpp',
+    'transcribe_cpp_native',
+    'transcribe_cpp_native._contract',
+    'engine.parakeet_engine',
     'onnxruntime',
     'onnxruntime.capi._pybind_state',
     'sounddevice',
