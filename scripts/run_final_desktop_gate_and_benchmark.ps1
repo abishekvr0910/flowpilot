@@ -13,7 +13,9 @@ param(
     [int]$Limit = 10,
     [string]$Tag = "v323_vs_wispr_en10",
     [string]$WisprHotkey = "ctrl+win",
-    [string]$WisprMode = "hold"
+    [string]$WisprMode = "hold",
+    [ValidateSet("base", "small", "large-v3-turbo")]
+    [string]$FlowPilotModel = "base"
 )
 
 $ErrorActionPreference = "Stop"
@@ -93,7 +95,8 @@ try {
                 --manifest docs/evaluation/EN_HI_TA_ML_REAL_VOICE_MANIFEST.json `
                 --languages en --limit $Limit --schedule abba --no-block-prompts --export-blind `
                 --pre-play-delay-ms 350 --post-play-delay-ms 350 --timeout-sec 15 --settle-ms 400 --inter-trial-gap-sec 2.0 `
-                --note "flowpilot=v3.2.3 packaged exe Whisper base CPU int8 en (pinned CABLE Output)" `
+                --flowpilot-model $FlowPilotModel `
+                --note "flowpilot=v3.2.3 packaged exe Whisper $FlowPilotModel en (pinned CABLE Output)" `
                 --note "wispr_flow=cloud connected en" `
                 --tag $Tag
         } else {
@@ -110,7 +113,8 @@ try {
                 --manifest docs/evaluation/EN_HI_TA_ML_REAL_VOICE_MANIFEST.json `
                 --languages en --limit $Limit --schedule sequential --no-block-prompts `
                 --pre-play-delay-ms 350 --post-play-delay-ms 350 --timeout-sec 15 --settle-ms 400 --inter-trial-gap-sec 2.0 `
-                --note "flowpilot=v3.2.3 packaged exe Whisper base CPU int8 en (pinned CABLE Output)" `
+                --flowpilot-model $FlowPilotModel `
+                --note "flowpilot=v3.2.3 packaged exe Whisper $FlowPilotModel en (pinned CABLE Output)" `
                 --tag $fpTag
         }
         if ($LASTEXITCODE -ne 0) {

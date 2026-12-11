@@ -1528,8 +1528,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="Do not pause for ENTER between tool blocks.")
     parser.add_argument("--launch-flowpilot", choices=("none", "auto", "exe", "source"), default="none",
                         help="Launch an isolated FlowPilot instance pinned to the capture device for the run.")
-    parser.add_argument("--flowpilot-model", choices=("base", "small"), default="base",
-                        help="Installed Whisper model for the isolated FlowPilot instance.")
+    parser.add_argument("--flowpilot-model", choices=("base", "small", "large-v3-turbo"), default="base",
+                        help="Installed Whisper model for the isolated FlowPilot instance "
+                             "(large-v3-turbo is accuracy mode and needs an NVIDIA GPU).")
     parser.add_argument("--flowpilot-beam-size", type=int, choices=(1, 5), default=1,
                         help="Whisper search width for the isolated FlowPilot instance.")
     parser.add_argument("--measure-correction-time", action="store_true",
