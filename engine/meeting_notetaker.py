@@ -96,6 +96,12 @@ TEMPLATES = {
 }
 
 
+#: The notetaker's own settings file in the meetings folder. No ".json" extension, so the
+#: meeting list never treats it as a meeting; kept out of the shared config, which other
+#: windows save wholesale from their in-memory copies.
+SUMMARY_WRITER_FILE = ".summary-writer"
+
+
 class ActionItem(str):
     done: bool = False
     id: str = ""
@@ -827,6 +833,57 @@ class MeetingNotetakerEngine:
             return data
         except Exception:
             return None
+
+    @property
+    def summary_model(self) -> str:
+        """The local model chosen to write summaries; "" means the built-in summary."""
+        try:
+            data = json.loads((self.meetings_dir / SUMMARY_WRITER_FILE).read_text(encoding="utf-8"))
+            return str(data.get("model", "") or "").strip()
+        except (OSError, ValueError, AttributeError):
+            return ""
+
+    def set_summary_model(self, model: str) -> None:
+        self.meetings_dir.mkdir(parents=True, exist_ok=True)
+        (self.meetings_dir / SUMMARY_WRITER_FILE).write_text(
+            json.dumps({"model": str(model or "").strip()}), encoding="utf-8")
+
+    def rewrite_summary_with_local_model(
+        self,
+        meeting_id: str,
+        client: Any = None,
+        model: Optional[str] = None,
+        deadline_s: float = 180.0,
+    ) -> Optional[Dict[str, Any]]:
+        """Rewrite a saved meeting's summary with the chosen local model.
+
+        Slow: call it off the UI thread. Returns the saved summary, or None when no
+        model is chosen, the model fails, or the meeting is gone (the rules summary stays).
+        """
+        from engine.meeting_summarizer import summarize_with_local_model
+
+        data = self.load_meeting(meeting_id)
+        if not data:
+            return None
+        if client is None:
+            from engine.config import load_config
+            from engine.local_llm import LocalLLMProvider
+            cfg = load_config()
+            model = model or self.summary_model
+            if not model:
+                return None
+            client = LocalLLMProvider(base_url=cfg.get("local_llm_endpoint"), model=model,
+                                      timeout=deadline_s, enabled=True)
+        if not model:
+            return None
+        result = summarize_with_local_model(data, client, model=model, deadline_s=deadline_s)
+        if result is None:
+            return None
+        with self._lock:
+            if self.load_meeting(meeting_id) is None:
+                return None
+            self._save_session_dict(result)
+        return result
 
     def delete_meeting(self, meeting_id: str) -> bool:
         target = _resolve_meetings_dir(self._storage_dir) / f"{meeting_id}.json"
