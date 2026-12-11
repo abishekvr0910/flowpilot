@@ -123,6 +123,9 @@ class TextInjector:
     _last_copy_seq: Optional[int] = None
     # Sequence number of the most recent native clipboard write (any caller).
     _last_write_seq: Optional[int] = None
+    #: Unassigned virtual key sent inside the Alt focus bypass so no window sees a lone Alt tap.
+    MENU_MASK_VK = 0xE8
+
     # Active Windows delayed-render clipboard lease for consumer read-receipt timing.
     _active_clipboard_lease: Optional[Any] = None
     _restore_generation: int = 0
@@ -506,6 +509,15 @@ class TextInjector:
                 pass
             finally:
                 if alt_pressed:
+                    try:
+                        # A lone Alt press and release opens the menu bar or Office's ribbon
+                        # shortcuts in the newly focused window, which takes keyboard focus
+                        # off the document. An unassigned key in between masks the tap.
+                        extra = cls.FLOWPILOT_SYNTHETIC_EXTRA_INFO
+                        win32api.keybd_event(cls.MENU_MASK_VK, 0, 0, extra)
+                        win32api.keybd_event(cls.MENU_MASK_VK, 0, win32con.KEYEVENTF_KEYUP, extra)
+                    except Exception:
+                        pass
                     try:
                         win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
                     except Exception:

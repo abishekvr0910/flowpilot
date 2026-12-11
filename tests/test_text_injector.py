@@ -51,6 +51,31 @@ def test_input_queues_detach_after_focus_attempt():
     ]
 
 
+def test_focus_bypass_never_sends_a_bare_alt_tap():
+    """Office reads a lone Alt press and release as "show the ribbon shortcuts" and moves
+    keyboard focus off the document, so the next Ctrl+V pastes into the ribbon. A mask key
+    must sit between Alt down and Alt up."""
+    keyup = 0x0002
+    alt = 0x12
+    events = []
+    with patch("ctypes.windll.kernel32.GetCurrentThreadId", return_value=1), \
+         patch("ctypes.windll.user32.AllowSetForegroundWindow"), \
+         patch("engine.text_injector.win32gui.GetForegroundWindow", side_effect=[10, 10, 20, 20]), \
+         patch("engine.text_injector.win32gui.ShowWindow"), \
+         patch("engine.text_injector.win32gui.BringWindowToTop"), \
+         patch("engine.text_injector.win32gui.SetForegroundWindow"), \
+         patch("engine.text_injector.win32api.keybd_event",
+               side_effect=lambda vk, scan, flags, extra=0: events.append((vk, flags & keyup))), \
+         patch("engine.text_injector.win32process.GetWindowThreadProcessId", side_effect=[(2, 10), (3, 20)]), \
+         patch("engine.text_injector.win32process.AttachThreadInput"):
+        assert TextInjector._safe_set_foreground(20)
+    down_at, up_at = events.index((alt, 0)), events.index((alt, keyup))
+    between = events[down_at + 1:up_at]
+    mask = TextInjector.MENU_MASK_VK
+    assert (mask, 0) in between and (mask, keyup) in between, events
+    assert all(vk != alt for vk, _ in between)
+
+
 def test_find_edit_control_when_editor_is_not_first_child():
     """Verify that _find_edit_control enumerates all child windows and finds the editor even when it is not the first child."""
     parent_hwnd = 1000
@@ -637,6 +662,7 @@ def test_password_field_detection_and_injection_blocking():
     print("  -> Password field detection and injection blocking PASSED.")
 
 if __name__ == "__main__":
+    test_focus_bypass_never_sends_a_bare_alt_tap()
     test_physical_modifier_release_gate()
     test_password_field_detection_and_injection_blocking()
     success = test_text_injection()
