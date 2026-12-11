@@ -51,18 +51,13 @@ def _call_transform_func(func: Callable[..., Any], current_text: str, ctx: Dict[
     return func(current_text)
 
 
-def _load_transforms_from_path(transforms_path: Path) -> Dict[str, Callable[..., Any]]:
-    """Loads TRANSFORMS dict and transform_* callables from transforms_path."""
-    prev_bytecode = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec = importlib.util.spec_from_file_location("flowpilot_user_transforms", str(transforms_path))
-        if not spec or not spec.loader:
-            raise ImportError(f"Could not create module spec for {transforms_path}")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = prev_bytecode
+def _load_transforms_from_source(source: bytes, transforms_path: Path) -> Dict[str, Callable[..., Any]]:
+    """Loads TRANSFORMS dict and transform_* callables from the script's exact bytes."""
+    spec = importlib.util.spec_from_file_location("flowpilot_user_transforms", str(transforms_path))
+    if not spec or not spec.loader:
+        raise ImportError(f"Could not create module spec for {transforms_path}")
+    module = importlib.util.module_from_spec(spec)
+    exec(compile(source, str(transforms_path), "exec"), module.__dict__)  # opted-in local script
 
     discovered: Dict[str, Callable[..., Any]] = {}
     if hasattr(module, "TRANSFORMS") and isinstance(module.TRANSFORMS, dict):
@@ -86,11 +81,13 @@ def _process_worker_request(payload: Dict[str, Any], cache: Dict[str, Any]) -> D
         return {"request_id": req_id, "ok": True, "text": original_text, "changes": [], "warnings": [], "error": None}
 
     try:
-        mtime = transforms_path.stat().st_mtime
-        if cache.get("path") != str(transforms_path) or cache.get("mtime") != mtime:
-            discovered = _load_transforms_from_path(transforms_path)
+        # Compare the contents: two saves within one clock tick share a timestamp, and
+        # trusting it kept running the old (or half-written) script.
+        source = transforms_path.read_bytes()
+        if cache.get("path") != str(transforms_path) or cache.get("source") != source:
+            discovered = _load_transforms_from_source(source, transforms_path)
             cache["path"] = str(transforms_path)
-            cache["mtime"] = mtime
+            cache["source"] = source
             cache["transforms"] = discovered
     except Exception as exc:
         cache.clear()
