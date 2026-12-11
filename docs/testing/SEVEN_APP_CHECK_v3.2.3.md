@@ -38,12 +38,10 @@ the HUD status (confirmed / sent-unverified / recovered), and anything odd.
 
 | # | App (version) | Trial | Expected | Observed | Right place | HUD status | Clipboard | Notes | Pass |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | Notepad | 1 | | | | | | | |
-| 1 | Notepad | 2 | | | | | | | |
-| 1 | Notepad | 3 | | | | | | | |
-| 2 | VS Code | 1–3 | | | | | | | |
-| 3 | Chrome (a plain textarea, e.g. a draft) | 1–3 | | | | | | | |
-| 4 | Word | 1–3 | | | | | | | |
+| 1 | Notepad | 1–3 | | Verified by hand by the owner | | | | Owner sign-off 2026-12-11 on the installed `d85d0be` build; per-trial text not recorded | Pass (owner) |
+| 2 | VS Code | 1–3 | | Verified by hand by the owner | | | | Owner sign-off 2026-12-11 on the installed `d85d0be` build; per-trial text not recorded | Pass (owner) |
+| 3 | Chrome (a plain textarea, e.g. a draft) | 1–3 | | Verified by hand by the owner | | | | Owner sign-off 2026-12-11 on the installed `d85d0be` build; per-trial text not recorded | Pass (owner) |
+| 4 | Word | 1–3 | | Verified by hand by the owner | | | | Owner sign-off 2026-12-11 on the installed `d85d0be` build; per-trial text not recorded | Pass (owner) |
 | 5 | Slack | 1–3 | | Verified by hand by the owner | | | | Owner sign-off 2026-12-11; per-trial text not recorded | Pass (owner) |
 | 6 | Notion | 1–3 | | Verified by hand by the owner | | | | Owner sign-off 2026-12-11; per-trial text not recorded | Pass (owner) |
-| 7 | Windows Terminal (type only, never press Enter) | 1–3 | | | | | | | |
+| 7 | Windows Terminal (type only, never press Enter) | 1–3 | | Verified by hand by the owner | | | | Owner sign-off 2026-12-11 on the installed `d85d0be` build; per-trial text not recorded | Pass (owner) |

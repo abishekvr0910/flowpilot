@@ -18,7 +18,7 @@ The 3.2.x entries below are local build records, not published GitHub releases. 
 | Packaged EXE SHA-256 | `080C4DDA202AFB57B4A9A94D8D996865805A707BB32691C666B60454D84D192D` |
 | Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`). See [code signing](CODE_SIGNING.md). |
 | Observed verification | Frozen self-test passed. Interactive `--require-all` desktop gate at `d85d0be`: **`88 total, 88 passed, 0 skipped, 0 failed`** (`204.25s`). Installed silently (exit 0); the installed exe hash matches. Live check with these bytes on `parakeet-en`: 3/3 delivered, 227/98/161 ms stop to text. With the owner's config the installed app loads transcribe.cpp on Vulkan (352 MB working set, no CUDA libraries). |
-| Still open | Manual 7-app trials, Wispr Flow head-to-head, code signing, PR approval. |
+| Still open | Wispr Flow head-to-head (Wispr's saved microphone is still the headset), code signing, PR approval. The 7-app check passed by hand (owner sign-off, [ledger](../testing/SEVEN_APP_CHECK_v3.2.3.md)). |
 
 ## Local build record: v3.2.3, Windows x64 (superseded 2026-12-11 rebuild at `36e2b05`, installed until `d85d0be`)
 
