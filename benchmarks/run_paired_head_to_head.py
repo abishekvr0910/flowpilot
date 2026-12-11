@@ -448,7 +448,11 @@ def sample_tool_processes(
     process_names: Sequence[str],
     cmdline_hints: Sequence[str] = (),
 ) -> Dict[str, Any]:
-    """Snapshot process count, combined RSS (MB), CPU seconds, and version."""
+    """Snapshot process count, combined RSS (MB), CPU seconds, and version.
+
+    Memory and CPU cover each matched process and all of its descendants: an app whose
+    UI runs in child processes (Tauri/WebView2, Electron) is measured whole.
+    """
     targets = {name.lower() for name in process_names}
     hints = tuple(h.lower() for h in cmdline_hints if h)
     pids: List[int] = []
@@ -456,6 +460,17 @@ def sample_tool_processes(
     cpu_sec = 0.0
     detected_version: Optional[str] = None
     source_mode = False
+    counted: set = set()
+
+    def _count(p: "psutil.Process") -> None:
+        nonlocal rss_bytes, cpu_sec
+        if p.pid in counted:
+            return
+        counted.add(p.pid)
+        rss_bytes += int(p.memory_info().rss)
+        ct = p.cpu_times()
+        cpu_sec += float(ct.user + ct.system)
+
     for proc in psutil.process_iter(["pid", "name"]):
         try:
             pname = (proc.info.get("name") or "").lower()
@@ -470,9 +485,12 @@ def sample_tool_processes(
             if not (matched_exe or matched_py):
                 continue
             pids.append(int(proc.info["pid"]))
-            rss_bytes += int(proc.memory_info().rss)
-            ct = proc.cpu_times()
-            cpu_sec += float(ct.user + ct.system)
+            _count(proc)
+            for child in proc.children(recursive=True):
+                try:
+                    _count(child)
+                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                    continue
             if matched_py:
                 source_mode = True
             elif detected_version is None:
@@ -490,6 +508,7 @@ def sample_tool_processes(
             detected_version = "source"
     return {
         "process_count": len(pids),
+        "tree_process_count": len(counted),
         "rss_mb": round(rss_bytes / 1048576.0, 2) if pids else None,
         "cpu_time_sec": round(cpu_sec, 4) if pids else None,
         "detected_version": detected_version,

@@ -360,6 +360,43 @@ class TestPairedHeadToHead(unittest.TestCase):
         self.assertEqual(rec.observed_text_delta.strip(), "No one else could claim that.")
         self.assertGreaterEqual(rec.stop_to_first_visible_ms, 50.0)
 
+    def test_tool_memory_includes_child_processes(self):
+        """A Tauri or Electron app's UI runs in child processes; they count toward its memory."""
+        import subprocess
+        import time
+
+        from benchmarks.run_paired_head_to_head import sample_tool_processes
+
+        hint = f"fp-tree-probe-{os.getpid()}"
+        code = ("import subprocess, sys, time; "
+                "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+                "time.sleep(30)")
+        parent = subprocess.Popen([sys.executable, "-c", code, hint])
+        try:
+            import psutil
+            root = psutil.Process(parent.pid)
+
+            def sleepers():  # the child running time.sleep, whose command line lacks the hint
+                return [p for p in root.children(recursive=True) if hint not in " ".join(p.cmdline())]
+
+            deadline = time.monotonic() + 10
+            while not sleepers() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(sleepers())
+            tree = [root] + root.children(recursive=True)
+            snap = sample_tool_processes(("no-such-tool.exe",), (hint,))
+            # A venv python.exe is a launcher that starts the interpreter as its child,
+            # so the hint can match two processes; the sleeping child matches nothing.
+            self.assertLess(snap["process_count"], snap["tree_process_count"])
+            self.assertEqual(snap["tree_process_count"], len(tree))
+            expected = sum(p.memory_info().rss for p in tree) / 1048576.0
+            self.assertAlmostEqual(snap["rss_mb"], expected, delta=5.0)
+        finally:
+            for proc in psutil.Process(parent.pid).children(recursive=True):
+                proc.kill()
+            parent.kill()
+            parent.wait(timeout=5)
+
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestPairedHeadToHead)

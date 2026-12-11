@@ -88,12 +88,38 @@ def _native_log(level: int, message: str) -> None:
     logger.log(_NATIVE_LOG_LEVELS.get(level, logging.DEBUG), "transcribe.cpp: %s", message.rstrip())
 
 
+#: One second of faint noise: enough to run every part of the model once.
+WARM_UP_SAMPLES = 16000
+
+
+def _warm_up(session: Any) -> None:
+    """Decode once offline and once as a stream right after loading.
+
+    The first decode in a new process builds the GPU pipelines; for an app the
+    driver has not seen before that took 6.8 s, measured on the first dictation of
+    a fresh packaged build. Doing it here moves that wait to startup.
+    """
+    import time
+    noise = (0.003 * np.random.default_rng(0).standard_normal(WARM_UP_SAMPLES)).astype(np.float32)
+    started = time.perf_counter()
+    session.run(noise)
+    with session.stream() as stream:
+        stream.feed(noise)
+        stream.finalize()
+    logger.info("Parakeet warm-up took %.0f ms", (time.perf_counter() - started) * 1000)
+
+
 def _default_backend(path: str) -> Tuple[Any, Any]:
     _point_frozen_build_at_native_library()
     import transcribe_cpp
     transcribe_cpp.set_log_callback(_native_log)
     model = transcribe_cpp.Model(path)
-    return model, model.session()
+    session = model.session()
+    try:
+        _warm_up(session)
+    except Exception as exc:  # the first real dictation is only slower
+        logger.warning("Parakeet warm-up failed: %s", exc)
+    return model, session
 
 
 class ParakeetStream:

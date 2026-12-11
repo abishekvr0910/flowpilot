@@ -149,6 +149,16 @@ def test_stream_finalize_returns_text_and_closes(tmp_path):
         stream.feed(np.zeros(10, dtype=np.float32))
 
 
+def test_warm_up_runs_an_offline_decode_and_a_stream_once():
+    log = []
+    session = FakeSession(log)
+    pe._warm_up(session)
+    assert [e for e in log if isinstance(e, tuple)] == [("run", pe.WARM_UP_SAMPLES)]
+    (ctx,) = session.contexts
+    assert ctx.stream.finalized and ctx.stream.exited
+    assert sum(len(c) for c in ctx.stream.fed) == pe.WARM_UP_SAMPLES
+
+
 # -- feeding a growing recording ---------------------------------------------
 
 class GrowingRecording:
