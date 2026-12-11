@@ -64,6 +64,9 @@ MANIFEST = ROOT / "docs" / "evaluation" / "EN_HI_TA_ML_REAL_VOICE_MANIFEST.json"
 CLIPS = ("en-cv-007", "en-cv-009")
 SENTINEL = "FLOWPILOT-CLIPBOARD-SENTINEL"
 DELIVERY_WAIT_S = 9.0
+#: Window titles carry this run's token, so a window left over from an earlier run can never
+#: be mistaken for this run's target.
+RUN_TOKEN = f"{os.getpid()}x{int(time.time()) % 1000000}"
 GIT_MINTTY = Path(r"C:\Program Files\Git\usr\bin\mintty.exe")
 GIT_BASH = Path(r"C:\Program Files\Git\usr\bin\bash.exe")
 
@@ -96,6 +99,10 @@ def wait_window(pred: Callable[[int], bool], timeout: float = 20.0) -> Optional[
 
 def title_has(token: str) -> Callable[[int], bool]:
     return lambda h: token in (win32gui.GetWindowText(h) or "")
+
+
+def run_marker(base: str) -> str:
+    return f"{base}_{RUN_TOKEN}"
 
 
 def pid_of(hwnd: int) -> int:
@@ -267,8 +274,14 @@ def target_word(work: Path) -> Target:
     doc = word.Documents.Add()
     word.Activate()
     time.sleep(1.5)
-    hwnd = wait_window(lambda h: pid_of(h) and "Document" in (win32gui.GetWindowText(h) or "")
-                       and win32gui.GetClassName(h) == "OpusApp", 20)
+    try:
+        hwnd = int(doc.ActiveWindow.Hwnd)  # the window of the document this run created
+    except Exception:
+        hwnd = None
+    if not hwnd or not win32gui.IsWindow(hwnd):
+        caption = str(doc.ActiveWindow.Caption)
+        hwnd = wait_window(lambda h: win32gui.GetClassName(h) == "OpusApp"
+                           and caption in (win32gui.GetWindowText(h) or ""), 20)
 
     def cleanup():
         try:
@@ -305,19 +318,19 @@ def _console_target(name: str, launcher: List[str], shell: str, marker: str, by_
 
 
 def target_conhost_powershell(work: Path) -> Target:
-    m = "FPCAP_PS_CLASSIC"
+    m = run_marker("FPCAP_PS_CLASSIC")
     return _console_target("PowerShell (classic console)",
                            ["conhost.exe", "powershell.exe", "-NoLogo", "-NoProfile", "-NoExit", "-Command",
                             f"$host.UI.RawUI.WindowTitle='{m}'"], "powershell.exe", m, m)
 
 
 def target_conhost_cmd(work: Path) -> Target:
-    m = "FPCAP_CMD_CLASSIC"
+    m = run_marker("FPCAP_CMD_CLASSIC")
     return _console_target("cmd (classic console)", ["conhost.exe", "cmd.exe", "/k", f"title {m}"], "cmd.exe", m, m)
 
 
 def target_wt_powershell(work: Path) -> Target:
-    m = "FPCAP_PS_WT"
+    m = run_marker("FPCAP_PS_WT")
     return _console_target("PowerShell (Windows Terminal)",
                            ["wt.exe", "-w", "new", "--title", m, "--suppressApplicationTitle",
                             "powershell.exe", "-NoLogo", "-NoProfile", "-NoExit", "-Command", f"Write-Host {m}"],
@@ -325,7 +338,7 @@ def target_wt_powershell(work: Path) -> Target:
 
 
 def target_wt_cmd(work: Path) -> Target:
-    m = "FPCAP_CMD_WT"
+    m = run_marker("FPCAP_CMD_WT")
     return _console_target("cmd (Windows Terminal)",
                            ["wt.exe", "-w", "new", "--title", m, "--suppressApplicationTitle", "cmd.exe", "/k", f"echo {m}"],
                            "cmd.exe", m, m)
@@ -333,7 +346,7 @@ def target_wt_cmd(work: Path) -> Target:
 
 def target_git_bash(work: Path) -> Target:
     out = work / "gitbash-line.txt"
-    m = "FPCAP_GITBASH"
+    m = run_marker("FPCAP_GITBASH")
     script = f"while read -r line; do printf '%s' \"$line\" > '{out.as_posix()}'; done"
     proc = subprocess.Popen([str(GIT_MINTTY), "-t", m, str(GIT_BASH), "--noprofile", "--norc", "-c", script])
     hwnd = wait_window(title_has(m), 20)
@@ -344,10 +357,21 @@ def target_git_bash(work: Path) -> Target:
             time.sleep(1.0)
 
     def cleanup():
-        try:
-            psutil.Process(proc.pid).kill()
-        except psutil.Error:
-            pass
+        # mintty hands its window to a new process, so stop that one and the read loop too.
+        pids = {proc.pid}
+        if hwnd and win32gui.IsWindow(hwnd):
+            pids.add(pid_of(hwnd))
+        for p in psutil.process_iter(["cmdline"]):
+            try:
+                if out.as_posix() in " ".join(p.info["cmdline"] or []):
+                    pids.add(p.pid)
+            except (psutil.Error, TypeError):
+                continue
+        for pid in pids:
+            try:
+                psutil.Process(pid).kill()
+            except psutil.Error:
+                pass
         close_window(hwnd)
 
     return Target("Git Bash (mintty)", hwnd,

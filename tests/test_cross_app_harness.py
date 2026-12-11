@@ -73,3 +73,27 @@ def test_no_window_means_no_keys(monkeypatch):
 
 if __name__ == "__main__":
     sys.exit(int(pytest.main([__file__, "-q"])))
+
+
+def test_window_markers_are_unique_to_this_run():
+    # A fixed title would match a window left over from an earlier run.
+    marker = harness.run_marker("FPCAP_GITBASH")
+    assert marker.startswith("FPCAP_GITBASH_") and harness.RUN_TOKEN in marker
+    assert marker != "FPCAP_GITBASH"
+
+
+@pytest.mark.parametrize("key", ["gitbash", "conhost-powershell", "conhost-cmd", "wt-powershell", "wt-cmd"])
+def test_targets_look_for_this_runs_window_only(monkeypatch, tmp_path, key):
+    launched, wanted = [], []
+
+    class FakeProc:
+        pid = 4242
+
+    monkeypatch.setattr(harness.subprocess, "Popen", lambda cmd, *a, **k: launched.append(cmd) or FakeProc())
+    monkeypatch.setattr(harness, "find_shell", lambda shell, marker, timeout=20.0: wanted.append(marker) or None)
+    monkeypatch.setattr(harness, "wait_window", lambda pred, timeout=20.0: None)
+    monkeypatch.setattr(harness.time, "sleep", lambda s: None)
+    harness.TARGETS[key](tmp_path)
+    titles = " ".join(" ".join(map(str, c)) for c in launched)
+    assert harness.RUN_TOKEN in titles
+    assert all(harness.RUN_TOKEN in m for m in wanted)
