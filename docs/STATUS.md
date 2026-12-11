@@ -20,10 +20,10 @@
   Handy memory figure (230 MB) left out its WebView2 processes.
 - **Unexplained:** in the first live Parakeet run the app captured audio and then delivered
   nothing, with no error. Not seen in the 45 FlowPilot trials since.
-- **Gate and install:** the full desktop gate passed at `d85d0be` (88/88, 204 s). The `d85d0be`
-  installer step was stopped by low system memory, so the installed build is `36e2b05`
-  (Setup `72120662…`, exe `E9696D06…`), the build benchmarked above. The owner's config now uses
-  `parakeet-en`; the installed app loads it on Vulkan at 318 MB working set.
+- **Gate and install:** the full desktop gate passed at `d85d0be` (88/88, 204 s). Its installer
+  step was first stopped by low system memory and then rebuilt; `d85d0be` is installed (Setup
+  `E2D945CF…`, exe `080C4DDA…`). Live check with these bytes: 3/3 delivered, 98–227 ms. The
+  owner's config uses `parakeet-en`; the installed app loads it on Vulkan at 352 MB working set.
 - **Wispr Flow head-to-head still not run:** a 2-clip probe typed unrelated speech, and Wispr's
   saved microphone is still the Plantronics headset, not `CABLE Output`.
 
