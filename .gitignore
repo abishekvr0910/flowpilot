@@ -59,7 +59,7 @@ external/
 # Private internal draft documents
 private/
 
-# AI-assistant instructions and agent handoffs stay local; never publish them.
+# Local working notes and handoffs stay on this machine; never publish them.
 AGENTS.md
 CLAUDE.md
 CODEX.md

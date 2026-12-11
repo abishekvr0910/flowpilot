@@ -96,7 +96,7 @@ Let a user explicitly teach a recurring correction and review its language and a
 
 - [ ] Design it (spec): `/architect approved local correction learning`
 
-Current foundations: `engine/personalization.py`, `engine/preference_learning.py`, `engine/context_processor.py`, `ui/dictionary_view.py`, and `ui/companion_studio.py`. This enhancement follows the core device, delivery, and real speech evaluation work. See section 16.5 of the complete Gemini handoff for the existing versus proposed boundary.
+Current foundations: `engine/personalization.py`, `engine/preference_learning.py`, `engine/context_processor.py`, `ui/dictionary_view.py`, and `ui/companion_studio.py`. This enhancement follows the core device, delivery, and real speech evaluation work.
 
 ### 30. Optional local text repair and infilling · in-progress (sandbox) · needs a decision · GA
 

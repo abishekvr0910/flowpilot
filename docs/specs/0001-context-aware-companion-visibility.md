@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-22  
 **Status:** In Progress  
-**Audience:** Gemini implementation partner and FlowPilot maintainers  
+**Audience:** FlowPilot maintainers  
 **Baseline:** local commit `367185c`, tagged `v3.1.0-RC2`
 
 ## Summary
@@ -152,13 +152,13 @@ The only persisted context is the executable basename already needed for an appr
 
 Use one narrow end to end thread first. Keep each change reviewable and attach test evidence to it.
 
-1. **Baseline and branch:** start from `367185c` or a newer verified descendant, not stale `origin/master`. Record `git status`, test counts, and the exact baseline. Preserve the existing untracked `AGENTS.md` and `CLAUDE.md` files. Add a pure policy test for one fullscreen transition before changing live UI. Satisfies **AC-2**, **AC-3**, and **AC-11**.
+1. **Baseline and branch:** start from `367185c` or a newer verified descendant, not stale `origin/master`. Record `git status`, test counts, and the exact baseline. Add a pure policy test for one fullscreen transition before changing live UI. Satisfies **AC-2**, **AC-3**, and **AC-11**.
 2. **Persisted intent and one owner:** add an idempotent `CompanionStore` migration, a small pure policy module, and a Qt visibility controller. Route startup and every existing direct `hud.show()` or `hud.hide()` path through it. Prove one fullscreen entry and exit in a test and on the interactive desktop. Satisfies **AC-1**, **AC-2**, **AC-3**, and **AC-5**.
 3. **Quiet presentation and lifecycle:** add `Edge` as a temporary presentation of the saved asset, wire tray status from existing `StateBridge`, and pause hidden or static HUD animation. Test F9, focus integrity, reduced motion, and unverified paste messaging. Satisfies **AC-4**, **AC-6**, and **AC-7**.
 4. **User controls and local proposals:** add global mode and per app controls to Studio and tray. Connect approved rules to the controller and deliberate choices to `PreferenceLearningEngine`. Test accepted, rejected, forgotten, disabled, and restarted states. Satisfies **AC-5**, **AC-8**, **AC-9**, and **AC-10**.
 5. **Verification and release decision:** add focused unit and Qt suites, run the full regression runner with honest skips, physical fullscreen and editor trials on the interactive desktop, network egress checks, and a packaged offline smoke test. Measure transition time, false hides, focus changes, and idle CPU before and after. Do not reuse the RC2 archive hash or publish a new release until these gates and human pilot review pass. Satisfies **AC-2**, **AC-3**, **AC-6**, **AC-7**, **AC-10**, and **AC-11**.
 
-Gemini should report each PR with changed files, tests added, command output, skips, measured behavior, open risks, and any deviation from this proposed decision. Do not substitute a green unit test for an interactive fullscreen test. Do not commit, push, retag RC2, or publish an artifact merely because this directive exists.
+Report each PR with changed files, tests added, command output, skips, measured behavior, open risks, and any deviation from this proposed decision. Do not substitute a green unit test for an interactive fullscreen test. Do not commit, push, retag RC2, or publish an artifact merely because this directive exists.
 
 ## Migration plan
 

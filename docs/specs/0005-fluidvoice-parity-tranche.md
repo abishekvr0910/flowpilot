@@ -181,4 +181,4 @@ existing zero cloud egress and target verification rules remain unchanged.
 ## References
 
 - FluidVoice README feature description and license: https://github.com/altic-dev/FluidVoice
-- FlowPilot `AGENTS.md`, `engine/AGENTS.md`, `ui/AGENTS.md`, and existing specs 0001 through 0004.
+- Existing specs 0001 through 0004.
