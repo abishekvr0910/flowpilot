@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QFrame, QFileDialog, QMessageBox
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
 
 from engine.personalization import PersonalizationEngine
 
@@ -43,7 +42,7 @@ class DictionaryView(QWidget):
         # Suggestions Container (Auto-learned vocabulary from user corrections)
         self.card_suggestions = QFrame()
         self.card_suggestions.setStyleSheet("""
-            QFrame {
+            .QFrame {
                 background-color: #172554;
                 border: 1px solid #1E40AF;
                 border-radius: 10px;
@@ -59,7 +58,7 @@ class DictionaryView(QWidget):
         # Add Term Card
         card_add = QFrame()
         card_add.setStyleSheet("""
-            QFrame {
+            .QFrame {
                 background-color: #0F172A;
                 border: 1px solid #1E293B;
                 border-radius: 10px;
@@ -290,13 +289,9 @@ class DictionaryView(QWidget):
 
         for row, (term, alias_str, lang, prof) in enumerate(filtered):
             item_term = QTableWidgetItem(term)
-            item_term.setForeground(QColor("#38BDF8"))
             item_alias = QTableWidgetItem(alias_str)
-            item_alias.setForeground(QColor("#CBD5E1"))
             item_lang = QTableWidgetItem(lang.upper() if lang != "Global" else "Global")
-            item_lang.setForeground(QColor("#A78BFA"))
             item_prof = QTableWidgetItem(prof.capitalize() if prof != "Global" else "Global")
-            item_prof.setForeground(QColor("#34D399"))
 
             btn_del = QPushButton("Delete")
             btn_del.setStyleSheet("background-color: #7F1D1D; color: #FCA5A5; border: none; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;")

@@ -107,6 +107,16 @@ So FlowPilot gained a `parakeet-en` model (`8e3528d`): the same Parakeet Unified
 - **Memory:** FlowPilot's one process (372–421 MB) is smaller than Handy's whole tree (696 MB working set), measured the same way.
 - **First dictation of a new build:** 6.8 s. The GPU driver compiles the pipelines once per new executable; the next launch of the same build took 326 ms for its first dictation. FlowPilot now runs a short warm-up decode when the model loads (`d85d0be`), moving that wait to startup.
 
+**Without an NVIDIA GPU** (same model and PC, six of the clips, time from stop to text inside the engine):
+
+| Runs on | While-you-speak decoding | One decode at stop |
+| --- | --- | --- |
+| RTX 3050 | 225 ms | 148 ms |
+| Intel UHD graphics | 568 ms | 367 ms |
+| Processor only (i5-12500H) | 1,254 ms, 2 cores busy while speaking, 1.2 GB RSS | 716–940 ms |
+
+So the setup wizard recommends the model only where Vulkan finds a graphics chip. For short clips one decode at stop is quicker in this test; for 30 s of speech it took 7.6 s on the RTX 3050, 1.6 s on the Intel chip and 4.2 s on the processor, which while-you-speak decoding avoids.
+
 **Equivalence verdict for English:** the same model with the same accuracy. On these 20 clips FlowPilot delivered text sooner after stop and used less memory than Handy's process tree. It is not shown to be more accurate. This holds for `parakeet-en`, which needs a 731 MB download; the bundled default (Whisper base) is still behind Handy, as in the first table.
 
 ## Where FlowPilot is ahead (features, not measured above)

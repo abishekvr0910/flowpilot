@@ -2,7 +2,15 @@
 
 This page distinguishes published releases from work on `master`. Check [GitHub Releases](https://github.com/abishekvr0910/flowpilot/releases) for downloadable artifacts and [GitHub Actions](https://github.com/abishekvr0910/flowpilot/actions/workflows/ci.yml) for current verification status.
 
-## Unreleased candidate (source version 3.2.3)
+## v3.2.4 — December 11, 2026
+
+- **Setup wizard:** the microphone test works with microphones that accept only 48 kHz, which includes many built-in laptop ones (it showed "Microphone Error" before). On a PC with a graphics chip it can use, the wizard offers the Parakeet English model; the download goes on after setup and FlowPilot switches to it when it is ready. Steps 4 and 5 show their text again, and the wizard matches the rest of the app.
+- **Readable screens:** the Insights cards, the dictionary and snippet tables, colored buttons and the "Words and snippets" settings were cut off, overlapping or nearly invisible in the light theme. "&" no longer disappears from buttons and tabs, and shortcuts read "Ctrl+Shift+Space".
+- **Microphone list:** raw driver duplicates such as "Input (@System32\drivers\...)" are hidden unless one is in use.
+- **Custom transform scripts** are reloaded whenever their contents change. Two saves within one clock tick kept the old script running.
+- **Closing soon after start:** the check for local AI models no longer touches the window while the app is closing, which could leave the process hanging.
+
+## v3.2.3 — December 11, 2026
 
 - **English that keeps up with you** (`8e3528d`, `d85d0be`): the optional `parakeet-en` model runs NVIDIA Parakeet Unified EN 0.6B through transcribe.cpp (MIT) on any GPU via Vulkan, or on the CPU. It transcribes while you speak, so at stop only the last moment is left. Choose it in Settings; the 731 MB model downloads from a pinned revision and is checked by SHA-256. It warms up when it loads, which moves the one-time GPU setup (6.8 s on the first dictation of a new build) to startup. Against Handy on 20 held-out clips it matched Handy's accuracy and delivered text sooner with less memory ([comparison](docs/evaluation/OPEN_SOURCE_COMPARISON_2026-12-11.md)).
 - **Less waiting at stop:** FlowPilot records 150 ms past the stop only while you are still speaking, for every model.

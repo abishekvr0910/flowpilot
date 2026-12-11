@@ -126,7 +126,10 @@ class SettingsDialog(QDialog):
         general_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         general_scroll.setWidget(self._build_general_tab())
         self.tabs.addTab(general_scroll, "Dictation")
-        self.tabs.addTab(self._build_personalization_tab(), "Words and snippets")
+        words_scroll = QScrollArea()
+        words_scroll.setWidgetResizable(True)
+        words_scroll.setWidget(self._build_personalization_tab())
+        self.tabs.addTab(words_scroll, "Words and snippets")
         self.tabs.addTab(self._build_history_tab(), "Legacy history")
         layout.addWidget(self.tabs, 1)
 
@@ -541,6 +544,7 @@ class SettingsDialog(QDialog):
 
     def _build_personalization_tab(self) -> QWidget:
         widget = QWidget()
+        widget.setObjectName("WorkspacePage")
         vbox = QVBoxLayout(widget)
         vbox.setContentsMargins(16, 16, 16, 16)
         vbox.setSpacing(12)
@@ -557,7 +561,7 @@ class SettingsDialog(QDialog):
         self.table_dict.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table_dict.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table_dict.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table_dict.setFixedHeight(120)
+        self.table_dict.setFixedHeight(190)
         vbox.addWidget(self.table_dict)
 
         dict_row = QHBoxLayout()
@@ -591,7 +595,7 @@ class SettingsDialog(QDialog):
         self.table_snip.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table_snip.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table_snip.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table_snip.setFixedHeight(120)
+        self.table_snip.setFixedHeight(190)
         vbox.addWidget(self.table_snip)
 
         snip_row = QHBoxLayout()

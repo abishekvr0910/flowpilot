@@ -449,7 +449,7 @@ class PixelCreatorWidget(QWidget):
         motion_row.addWidget(self.combo_motion)
         right_col.addLayout(motion_row)
 
-        btn_save = QPushButton("✨ Save & Use as Active Desktop Companion")
+        btn_save = QPushButton("✨ Save && Use as Active Desktop Companion")
         btn_save.setStyleSheet("""
             QPushButton {
                 background-color: #0284C7;

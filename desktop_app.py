@@ -460,9 +460,16 @@ class FlowPilotApp:
             self.wizard_dlg = SetupWizardDialog(self.dashboard, config=self.config)
             self.wizard_dlg.setup_completed.connect(self._on_save_settings)
             self.wizard_dlg.setup_completed.connect(self.show_dashboard)
+            self.wizard_dlg.background_model_result.connect(self._on_background_model)
         self.wizard_dlg.show()
         self.wizard_dlg.raise_()
         self.wizard_dlg.activateWindow()
+
+    def _on_background_model(self, config: dict, message: str):
+        """A model download started in the setup wizard ended after it closed."""
+        if config and self._on_save_settings(config) is False:
+            message = "The new speech model is installed but could not be loaded. Choose it in Settings."
+        self.tray.show_notification("FlowPilot", message)
 
     def _on_companion_switched_from_dashboard(self, asset_id: str):
         self.hud.set_visual_style(asset_id)

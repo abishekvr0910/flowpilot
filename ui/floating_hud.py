@@ -624,7 +624,7 @@ class FloatingHUD(QWidget):
         act_nimbus.triggered.connect(lambda: self.set_visual_style("nimbus"))
         act_kitty = style_menu.addAction("🐾 Pixel Kitty (based on SondeR cat)")
         act_kitty.triggered.connect(lambda: self.set_visual_style("kitty"))
-        act_dog = style_menu.addAction("🐶 Pixel Pup & Shiba")
+        act_dog = style_menu.addAction("🐶 Pixel Pup && Shiba")
         act_dog.triggered.connect(lambda: self.set_visual_style("dog"))
         act_edge = style_menu.addAction("📏 Edge Line")
         act_edge.triggered.connect(lambda: self.set_visual_style("edge_line"))
@@ -677,7 +677,7 @@ class FloatingHUD(QWidget):
             self._save_position()
         action_lock.triggered.connect(_toggle_lock)
 
-        action_settings = menu.addAction("Settings & History")
+        action_settings = menu.addAction("Settings && History")
         action_settings.triggered.connect(self.settings_requested.emit)
 
         action_quit = menu.addAction("Exit FlowPilot")

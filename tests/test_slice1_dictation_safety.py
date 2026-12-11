@@ -281,6 +281,21 @@ class TestUserTransformOptInAndWorkerBoundary(unittest.TestCase):
             "Don't deploy 15 units. [ok]",
         )
 
+    def test_edited_script_is_reloaded_even_when_its_timestamp_did_not_change(self):
+        """Two saves within one clock tick share a timestamp; the second one must still run."""
+        cp_on = _make_cp(self.cfg_dir, style="professional", enabled=True)
+        window = {"process_name": "notepad.exe"}
+
+        def run():
+            return cp_on.process("Ship it today.", active_window=window, session_mode="professional", language="en")
+
+        path = self._write_script("def transform_tag(text, context=None):\n    return text + ' [one]'\n")
+        stamp = path.stat().st_mtime_ns
+        self.assertEqual(run(), "Ship it today. [one]")
+        self._write_script("def transform_tag(text, context=None):\n    return text + ' [two]'\n")
+        os.utime(path, ns=(stamp, stamp))
+        self.assertEqual(run(), "Ship it today. [two]")
+
     def test_worker_enforces_deadline_across_load_and_execution_and_discards_late_results(self):
         from engine.user_transforms import UserTransformManager
 

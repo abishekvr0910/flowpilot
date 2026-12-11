@@ -357,7 +357,7 @@ class TestUserFacingFixes(unittest.TestCase):
         wizard.combo_hotkey.setEditText("F9")
         wizard.radio_ptt.setChecked(True)
         wizard._test_wizard_hotkey()
-        self.assertTrue("AVAILABLE" in wizard.lbl_wizard_hk_status.text() or "CONFLICT" in wizard.lbl_wizard_hk_status.text())
+        self.assertIn(wizard.lbl_wizard_hk_status.text()[:1], ("✓", "✗"))
 
         # Complete setup
         with patch.object(wizard, "accept"):

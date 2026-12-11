@@ -124,7 +124,7 @@ def main(argv=None):
     size_mb = installer_path.stat().st_size / (1024 * 1024)
     file_hash = sha256_file(installer_path)
     sidecar = Path(str(installer_path) + ".sha256")
-    sidecar.write_text(f"{file_hash.lower()}  {installer_path.name}\n", encoding="utf-8")
+    sidecar.write_text(f"{file_hash.lower()}  {installer_path.name}\n", encoding="utf-8", newline="\n")
 
     print("\n" + "=" * 70)
     print("SUCCESS: Installer built successfully!")

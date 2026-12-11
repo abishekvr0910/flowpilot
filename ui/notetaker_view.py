@@ -48,7 +48,6 @@ def _list_local_models() -> List[str]:
 class NotetakerSignalBridge(QObject):
     segment_received = Signal(dict)
     audio_level_received = Signal(float)
-    summary_models_listed = Signal(list)
     summary_rewritten = Signal(str, str, object)
 
 class NotetakerView(QWidget):
@@ -57,7 +56,6 @@ class NotetakerView(QWidget):
         self._bridge = NotetakerSignalBridge()
         self._bridge.segment_received.connect(self._handle_live_segment_gui)
         self._bridge.audio_level_received.connect(self._handle_audio_level_gui)
-        self._bridge.summary_models_listed.connect(self._on_summary_models_listed)
         self._bridge.summary_rewritten.connect(self._on_summary_rewritten)
         self._summary_rewrite_running = False
 
@@ -86,8 +84,28 @@ class NotetakerView(QWidget):
 
         # Initial load of past meetings
         self._reload_meeting_list()
-        threading.Thread(target=lambda: self._bridge.summary_models_listed.emit(_list_local_models()),
+        self._start_model_listing()
+
+    def _start_model_listing(self):
+        """Ask the local model server for its models without blocking the window.
+
+        The thread only fills a list that a timer reads. It can outlive this view (an
+        absent server takes seconds to refuse), and a Qt signal sent while the app was
+        closing could leave the process hanging.
+        """
+        found: List[List[str]] = []
+        threading.Thread(target=lambda: found.append(_list_local_models()),
                          name="notetaker-model-list", daemon=True).start()
+        timer = QTimer(self)
+        timer.setInterval(200)
+
+        def collect():
+            if found:
+                timer.stop()
+                self._on_summary_models_listed(found[0])
+
+        timer.timeout.connect(collect)
+        timer.start()
 
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -100,7 +118,7 @@ class NotetakerView(QWidget):
         sidebar = QFrame()
         sidebar.setMinimumWidth(0)
         sidebar.setStyleSheet("""
-            QFrame {
+            .QFrame {
                 background-color: #0F172A;
                 border: 1px solid #1E293B;
                 border-radius: 8px;
@@ -418,7 +436,7 @@ class NotetakerView(QWidget):
         self.summary_edit.setPlaceholderText("Executive summary and key decisions will be generated here upon stopping the meeting...")
         self.summary_edit.setStyleSheet(self._doc_style())
         ts_layout.addWidget(self.summary_edit)
-        self.tabs.addTab(tab_summary, "📌 Summary & Decisions")
+        self.tabs.addTab(tab_summary, "📌 Summary && Decisions")
 
         # Tab 2: Interactive Action Items Checklist
         tab_actions = QWidget()
@@ -460,7 +478,7 @@ class NotetakerView(QWidget):
         self.notes_edit.setPlaceholderText("Type manual notes, attendees, links, or agenda items here during the meeting...")
         self.notes_edit.setStyleSheet(self._doc_style())
         tn_layout.addWidget(self.notes_edit)
-        self.tabs.addTab(tab_notes, "📝 Minutes & Notes")
+        self.tabs.addTab(tab_notes, "📝 Minutes && Notes")
 
         # Tab 4: Guided Deliberation & Intelligence
         tab_deliberation = QWidget()
@@ -487,7 +505,7 @@ class NotetakerView(QWidget):
         self.btn_copy_cards.clicked.connect(self._copy_task_cards)
         delib_btn_bar.addWidget(self.btn_copy_cards)
 
-        self.btn_retention = QPushButton("🧹 Retention Policy & Purge")
+        self.btn_retention = QPushButton("🧹 Retention Policy && Purge")
         self.btn_retention.setStyleSheet(self._btn_style())
         self.btn_retention.clicked.connect(self._on_retention_clicked)
         delib_btn_bar.addWidget(self.btn_retention)
@@ -529,7 +547,7 @@ class NotetakerView(QWidget):
         r_layout.addLayout(btn_bar)
         self.workspace_tabs.addTab(sidebar, "Library")
         self.workspace_tabs.addTab(center_box, "Live transcript")
-        self.workspace_tabs.addTab(right_box, "Notes & actions")
+        self.workspace_tabs.addTab(right_box, "Notes && actions")
         self.workspace_tabs.setCurrentIndex(1)
         main_layout.addWidget(self.workspace_tabs)
 
@@ -605,7 +623,7 @@ class NotetakerView(QWidget):
                 border-radius: 6px;
                 border: 1px solid #EF4444;
             """)
-            self.btn_record.setText("⏹ Stop & Summarize")
+            self.btn_record.setText("⏹ Stop && Summarize")
             self.btn_record.setStyleSheet("""
                 QPushButton {
                     background-color: #0284C7;
