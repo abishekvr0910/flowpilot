@@ -47,6 +47,17 @@ def injection_completion_timing(
 #: shorter recording saves no time.
 SINGLE_WINDOW_SEC = 30.0
 
+#: Pre-decoding a pause checkpoint only pays off for recordings longer than one window.
+#: Starting earlier wastes decodes, and a decode still in flight at stop time holds
+#: the model and delays the final one (measured 2026-12-11 with large-v3-turbo: final
+#: decode 477-1,071 ms instead of 443 ms).
+PREFIX_PREDECODE_MIN_SEC = 20.0
+
+
+def should_predecode(recorded_seconds: float) -> bool:
+    """Whether a recording is long enough that a pause checkpoint can be used at stop."""
+    return recorded_seconds >= PREFIX_PREDECODE_MIN_SEC
+
 
 def should_finalize_with_checkpoint(checkpoint: Any, audio: Any) -> bool:
     """Use the streaming prefix checkpoint at stop time only when it can save a window.
@@ -513,7 +524,7 @@ class FlowOrchestrator:
                     snap = get_snap()
                 except Exception:
                     continue
-                if not isinstance(snap, np.ndarray) or len(snap) < int(2.8 * 16000):
+                if not isinstance(snap, np.ndarray) or not should_predecode(len(snap) / 16000.0):
                     continue
                 find_split = getattr(self.stt, "find_pause_split_sample", None)
                 build_cp = getattr(self.stt, "build_pause_prefix_checkpoint", None)

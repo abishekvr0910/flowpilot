@@ -201,6 +201,46 @@ class TestWisprLeapfrogUpgrades(unittest.TestCase):
         self.assertFalse(should_finalize_with_checkpoint(None, long))
         self.assertFalse(should_finalize_with_checkpoint(cp, b"RIFF....WAVE"))
 
+    def test_short_dictation_is_never_predecoded(self):
+        """A checkpoint only finalizes audio longer than one Whisper window, so pre-decoding
+        a short dictation is wasted work. Measured 2026-12-11 with large-v3-turbo on the GPU:
+        an in-flight pre-decode held the model when recording stopped and pushed the final
+        decode from 443 ms to 477-1,071 ms. Pre-decoding starts only once a recording is
+        long enough that its checkpoint can be ready before the window is exceeded.
+        """
+        from engine.orchestrator import PREFIX_PREDECODE_MIN_SEC, SINGLE_WINDOW_SEC, should_predecode
+
+        self.assertLess(PREFIX_PREDECODE_MIN_SEC, SINGLE_WINDOW_SEC)
+        self.assertFalse(should_predecode(5.0))
+        self.assertFalse(should_predecode(PREFIX_PREDECODE_MIN_SEC - 0.1))
+        self.assertTrue(should_predecode(PREFIX_PREDECODE_MIN_SEC))
+        self.assertTrue(should_predecode(SINGLE_WINDOW_SEC + 10))
+
+    def test_prompt_glossary_echo_is_removed(self):
+        """large-v3-turbo sometimes continues the prompt instead of transcribing: with the
+        default developer vocabulary it delivered "glossary, GraphQL, It's not a ghost..."
+        (2 of 2 source runs on en-cv-009, 2026-12-11). Only an echo that starts with the
+        prompt's own label is removed; dictation that starts with a term is kept."""
+        from engine.stt_engine import strip_glossary_echo
+
+        prompt = ("Standard English with proper capitalization, technical terminology, and clean "
+                  "punctuation. Glossary: Kubernetes, GraphQL, FastAPI, Docker.")
+        self.assertEqual(strip_glossary_echo("glossary, GraphQL, It's not a ghost, it was probably a hologram.", prompt),
+                         "It's not a ghost, it was probably a hologram.")
+        self.assertEqual(strip_glossary_echo("Glossary: Kubernetes, GraphQL. The deploy failed.", prompt),
+                         "The deploy failed.")
+        self.assertEqual(strip_glossary_echo("Glossary: Kubernetes, GraphQL, FastAPI, Docker.", prompt), "")
+        technical = "Clean punctuation. Technical glossary & proper nouns: Kubernetes, GraphQL."
+        self.assertEqual(strip_glossary_echo("Technical glossary, Kubernetes, ship it today.", technical),
+                         "ship it today.")
+        # Real dictation is never touched.
+        for spoken in ("GraphQL is great.", "Kubernetes, GraphQL and Docker are in our stack.",
+                       "The glossary needs a GraphQL entry.", "It's not a ghost."):
+            self.assertEqual(strip_glossary_echo(spoken, prompt), spoken)
+        # Without a glossary in the prompt there is nothing to echo.
+        self.assertEqual(strip_glossary_echo("Glossary, GraphQL, hello.", "Standard English."),
+                         "Glossary, GraphQL, hello.")
+
     def test_checkpoint_never_decodes_leading_silence(self):
         """A late start must not checkpoint silence: Whisper turns it into words.
 
