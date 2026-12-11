@@ -8,6 +8,7 @@ Only connects to loopback addresses (127.0.0.1, localhost).
 """
 
 import ipaddress
+import re
 import socket
 import json
 import logging
@@ -29,6 +30,21 @@ DEFAULT_ENDPOINTS = [
     "http://127.0.0.1:1234",   # LM Studio default
     "http://127.0.0.1:8080",   # llama.cpp server default
 ]
+
+
+def extract_json_object(text: str) -> Optional[Dict[str, Any]]:
+    """Return the JSON object in a model reply, ignoring thinking blocks and code fences."""
+    if not isinstance(text, str):
+        return None
+    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        obj = json.loads(cleaned[start:end + 1])
+    except (ValueError, TypeError):
+        return None
+    return obj if isinstance(obj, dict) else None
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -250,6 +266,88 @@ class LocalLLMProvider:
         if not self._cached_available:
             self.is_available()
         return self._active_model
+
+    def _get_json(self, path: str, timeout: float) -> Optional[Dict[str, Any]]:
+        req = urllib.request.Request(f"{self.base_url}{path}", headers={"User-Agent": "FlowPilot/LocalLLM"},
+                                     method="GET")
+        try:
+            with _SECURE_LOCAL_OPENER.open(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    return json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            logger.debug(f"[LocalLLM] GET {path} failed: {e}")
+        return None
+
+    def _post_json(self, path: str, payload: Dict[str, Any], timeout: float) -> Optional[Dict[str, Any]]:
+        req = urllib.request.Request(
+            f"{self.base_url}{path}", data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "FlowPilot/LocalLLM"}, method="POST")
+        with _SECURE_LOCAL_OPENER.open(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                return None
+            return json.loads(resp.read().decode("utf-8"))
+
+    def list_models(self, timeout: float = 1.0) -> List[str]:
+        """Names of the models the local server has installed; empty when unreachable."""
+        if not self._is_loopback(self.base_url):
+            return []
+        data = self._get_json("/api/tags", timeout)
+        if data is not None:
+            return sorted({m.get("name") for m in data.get("models", []) if m.get("name")})
+        data = self._get_json("/v1/models", timeout)
+        if data is not None:
+            return sorted({m.get("id") for m in data.get("data", []) if m.get("id")})
+        return []
+
+    def complete_json(self, system: str, user: str, schema: Dict[str, Any], timeout: float = 90.0,
+                      max_tokens: int = 700, num_ctx: int = 8192) -> Optional[Dict[str, Any]]:
+        """Ask the configured local model for a JSON object that follows ``schema``.
+
+        Used for long jobs such as meeting summaries, so the caller sets the time budget
+        and runs it off the UI thread. Returns None on any failure.
+        """
+        model = (self.preferred_model or "").strip()
+        if not model or not self._is_loopback(self.base_url):
+            return None
+        deadline = time.monotonic() + max(0.0, timeout)
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        ollama_payload: Dict[str, Any] = {
+            "model": model, "messages": messages, "format": schema, "stream": False, "think": False,
+            "options": {"temperature": 0.1, "num_predict": max_tokens, "num_ctx": num_ctx},
+        }
+        for attempt in range(2):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.05:
+                return None
+            try:
+                data = self._post_json("/api/chat", ollama_payload, remaining)
+                content = ((data or {}).get("message") or {}).get("content", "")
+                return extract_json_object(content)
+            except urllib.error.HTTPError as e:
+                # Models without a thinking mode may reject the "think" switch.
+                if e.code == 400 and attempt == 0 and "think" in ollama_payload:
+                    ollama_payload = {k: v for k, v in ollama_payload.items() if k != "think"}
+                    continue
+                logger.debug(f"[LocalLLM] /api/chat failed: {e}")
+                break
+            except Exception as e:
+                logger.debug(f"[LocalLLM] /api/chat failed: {e}")
+                break
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.05:
+            return None
+        try:
+            data = self._post_json("/v1/chat/completions", {
+                "model": model, "messages": messages, "temperature": 0.1, "max_tokens": max_tokens,
+                "response_format": {"type": "json_schema", "json_schema": {"name": "result", "schema": schema}},
+            }, remaining)
+            choices = (data or {}).get("choices") or []
+            content = (choices[0].get("message") or {}).get("content", "") if choices else ""
+            return extract_json_object(content)
+        except Exception as e:
+            logger.debug(f"[LocalLLM] /v1/chat/completions failed: {e}")
+            return None
 
     def transform(self, text: str, instruction: str, system_prompt: Optional[str] = None, timeout: Optional[float] = None) -> Optional[str]:
         """

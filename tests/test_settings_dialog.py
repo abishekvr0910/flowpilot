@@ -28,6 +28,7 @@ def test_settings_dialog_components():
         saved_config = dict(cfg)
 
     initial_config = {
+        "beam_size": 3,
         "local_model_size": "base",
         "language": "en",
         "active_tone_mode": "developer",
@@ -49,6 +50,8 @@ def test_settings_dialog_components():
     # Check mode selection
     assert dialog.radio_toggle.isChecked() is True
     assert dialog.radio_ptt.isChecked() is False
+    assert dialog.combo_word_search.currentData() == 3
+    dialog.combo_word_search.setCurrentIndex(dialog.combo_word_search.findData(5))
     print("[2] Initial mode correctly reflects 'toggle'.")
 
     # Switch to push-to-talk
@@ -94,6 +97,7 @@ def test_settings_dialog_components():
     finally:
         QMessageBox.information = orig_info
     assert saved_config.get("hotkey_mode") == "push_to_talk"
+    assert saved_config["beam_size"] == 5
     assert saved_config.get("hotkey") == avail_key
     assert saved_config.get("hotkey_exclusive") is True
     assert saved_config.get("ducking_enabled") is True
@@ -116,6 +120,57 @@ def test_settings_dialog_components():
     assert saved_config["hotkey"] == "F9"
     assert saved_config["hotkey_mode"] == "push_to_talk"
     print("[10] F9 saved as the user-selected dictation shortcut.")
+
+    # Opt-in privacy toggles default to False and persist cleanly when enabled
+    assert dialog.chk_save_history.isChecked() is False
+    assert dialog.chk_user_transforms.isChecked() is False
+    dialog.chk_save_history.setChecked(True)
+    dialog.chk_user_transforms.setChecked(True)
+    with patch.object(Win32HotkeyService, "test_hotkey_availability", return_value=(True, "Available and ready for registration.")):
+        with patch.object(QMessageBox, "information"):
+            dialog._save_settings()
+    assert saved_config.get("save_history_text") is True
+    assert saved_config.get("user_transforms_enabled") is True
+    print("[11] Privacy toggles (save_history_text, user_transforms_enabled) verified.")
+
+    # Cancel download wiring pauses active worker gracefully
+    cancel_state = {"called": False}
+
+    class _DummyDownloadWorker:
+        def isRunning(self):
+            return True
+
+        def cancel(self):
+            cancel_state["called"] = True
+
+    dialog._download_worker = _DummyDownloadWorker()
+    dialog.btn_cancel_download.setVisible(True)
+    dialog.btn_cancel_download.setEnabled(True)
+    dialog._cancel_model_download()
+    assert cancel_state["called"] is True
+    assert dialog.btn_cancel_download.isEnabled() is False
+    assert "Cancelling" in dialog.lbl_download_status.text()
+    dialog._on_download_finished(False, "Download cancelled by user", "")
+    assert "Download paused" in dialog.lbl_download_status.text()
+    assert dialog.btn_cancel_download.isVisible() is False
+    dialog._download_worker = None
+    print("[12] Download cancel button & pause state verified.")
+
+    # Accessibility metadata on primary controls
+    for ctrl in (
+        dialog.combo_mic,
+        dialog.combo_lang,
+        dialog.combo_model,
+        dialog.combo_word_search,
+        dialog.combo_shortcut,
+        dialog.chk_save_history,
+        dialog.chk_user_transforms,
+        dialog.btn_save,
+        dialog.btn_close,
+        dialog.btn_cancel_download,
+    ):
+        assert ctrl.accessibleName().strip(), f"Missing accessibleName on {ctrl}"
+    print("[13] Accessible names on primary SettingsDialog controls verified.")
 
     # Cleanup test personalization file if created
     test_p_path = PROJECT_ROOT / "config" / "test_personalization.json"

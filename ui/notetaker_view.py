@@ -12,6 +12,7 @@ Native PySide6 interface for offline meeting transcription, structured notes, an
 """
 
 import sys
+import threading
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
@@ -33,9 +34,22 @@ def _parse_decision_lines(summary_text: str) -> List[str]:
     prefix = "- **Decision:** "
     return [line[len(prefix):] for line in summary_text.splitlines() if line.startswith(prefix)]
 
+def _list_local_models() -> List[str]:
+    """Models installed on the local model server (Ollama, LM Studio, llama.cpp)."""
+    try:
+        from engine.config import load_config
+        from engine.local_llm import LocalLLMProvider
+        cfg = load_config()
+        return LocalLLMProvider(base_url=cfg.get("local_llm_endpoint"), model="", enabled=True).list_models(timeout=1.0)
+    except Exception:
+        return []
+
+
 class NotetakerSignalBridge(QObject):
     segment_received = Signal(dict)
     audio_level_received = Signal(float)
+    summary_models_listed = Signal(list)
+    summary_rewritten = Signal(str, str, object)
 
 class NotetakerView(QWidget):
     def __init__(self, parent=None, notetaker_engine: Optional[MeetingNotetakerEngine] = None):
@@ -43,6 +57,9 @@ class NotetakerView(QWidget):
         self._bridge = NotetakerSignalBridge()
         self._bridge.segment_received.connect(self._handle_live_segment_gui)
         self._bridge.audio_level_received.connect(self._handle_audio_level_gui)
+        self._bridge.summary_models_listed.connect(self._on_summary_models_listed)
+        self._bridge.summary_rewritten.connect(self._on_summary_rewritten)
+        self._summary_rewrite_running = False
 
         if notetaker_engine:
             self.engine = notetaker_engine
@@ -69,6 +86,8 @@ class NotetakerView(QWidget):
 
         # Initial load of past meetings
         self._reload_meeting_list()
+        threading.Thread(target=lambda: self._bridge.summary_models_listed.emit(_list_local_models()),
+                         name="notetaker-model-list", daemon=True).start()
 
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -370,6 +389,31 @@ class NotetakerView(QWidget):
         tab_summary = QWidget()
         ts_layout = QVBoxLayout(tab_summary)
         ts_layout.setContentsMargins(6, 6, 6, 6)
+        writer_row = QHBoxLayout()
+        lbl_writer = QLabel("Summary writer:")
+        self.combo_summary_model = QComboBox()
+        self.combo_summary_model.setAccessibleName("Summary writer")
+        lbl_writer.setBuddy(self.combo_summary_model)
+        self.combo_summary_model.addItem("Built-in summary", "")
+        configured = self.engine.summary_model
+        if configured:
+            self.combo_summary_model.addItem(configured, configured)
+            self.combo_summary_model.setCurrentIndex(1)
+        self.combo_summary_model.setToolTip(
+            "A local model on this computer (Ollama, LM Studio or llama.cpp) writes the overview, "
+            "decisions and next steps. Nothing leaves this computer.")
+        self.combo_summary_model.activated.connect(self._on_summary_model_chosen)
+        self.btn_rewrite_summary = QPushButton("Rewrite summary")
+        self.btn_rewrite_summary.setToolTip("Write this meeting's summary again with the chosen local model.")
+        self.btn_rewrite_summary.clicked.connect(self._on_rewrite_clicked)
+        writer_row.addWidget(lbl_writer)
+        writer_row.addWidget(self.combo_summary_model, 1)
+        writer_row.addWidget(self.btn_rewrite_summary)
+        ts_layout.addLayout(writer_row)
+        self.lbl_summary_status = QLabel("")
+        self.lbl_summary_status.setWordWrap(True)
+        self.lbl_summary_status.setStyleSheet("font-size: 11px; color: #94A3B8;")
+        ts_layout.addWidget(self.lbl_summary_status)
         self.summary_edit = QTextEdit()
         self.summary_edit.setPlaceholderText("Executive summary and key decisions will be generated here upon stopping the meeting...")
         self.summary_edit.setStyleSheet(self._doc_style())
@@ -616,6 +660,10 @@ class NotetakerView(QWidget):
                 data_dict = summary.summary if (hasattr(summary, "summary") and summary.summary) else summary
                 self._render_meeting_data(data_dict)
                 self._reload_meeting_list()
+                model = self.combo_summary_model.currentData() or ""
+                meeting_id = data_dict.get("meeting_id") if hasattr(data_dict, "get") else None
+                if model and meeting_id:
+                    self._start_summary_rewrite(meeting_id, model)
 
                 # Sovereign meeting insights recording
                 try:
@@ -788,6 +836,65 @@ class NotetakerView(QWidget):
     # -------------------------------------------------------------
     # Data Rendering & Intelligence
     # -------------------------------------------------------------
+    def _on_summary_models_listed(self, models: List[str]):
+        chosen = self.combo_summary_model.currentData() or self.engine.summary_model
+        self.combo_summary_model.clear()
+        self.combo_summary_model.addItem("Built-in summary", "")
+        names = list(models)
+        if chosen and chosen not in names:
+            names.insert(0, chosen)
+        for name in names:
+            self.combo_summary_model.addItem(name, name)
+        idx = self.combo_summary_model.findData(chosen) if chosen else 0
+        self.combo_summary_model.setCurrentIndex(max(0, idx))
+        if chosen and chosen not in models:
+            self.lbl_summary_status.setText(
+                f"{chosen} is not available right now. Start Ollama to let it write summaries.")
+
+    def _on_summary_model_chosen(self, index: int):
+        model = self.combo_summary_model.itemData(index) or ""
+        try:
+            self.engine.set_summary_model(model)
+        except Exception as e:
+            self.lbl_summary_status.setText(f"Could not save the summary writer: {e}")
+
+    def _on_rewrite_clicked(self):
+        if not self._current_meeting_id:
+            self.lbl_summary_status.setText("Open a meeting first.")
+            return
+        model = self.combo_summary_model.currentData() or ""
+        if not model:
+            self.lbl_summary_status.setText("Choose a local model as the summary writer first.")
+            return
+        self._start_summary_rewrite(self._current_meeting_id, model)
+
+    def _start_summary_rewrite(self, meeting_id: str, model: str):
+        if self._summary_rewrite_running:
+            return
+        self._summary_rewrite_running = True
+        self.btn_rewrite_summary.setEnabled(False)
+        self.lbl_summary_status.setText(f"Writing the summary with {model} on this computer…")
+
+        def work():
+            try:
+                result = self.engine.rewrite_summary_with_local_model(meeting_id, model=model)
+            except Exception:
+                result = None
+            self._bridge.summary_rewritten.emit(meeting_id, model, result)
+
+        threading.Thread(target=work, name="notetaker-summary", daemon=True).start()
+
+    def _on_summary_rewritten(self, meeting_id: str, model: str, result: Optional[Dict[str, Any]]):
+        self._summary_rewrite_running = False
+        self.btn_rewrite_summary.setEnabled(True)
+        if not result:
+            self.lbl_summary_status.setText(
+                f"{model} did not return a usable summary, so the built-in summary is kept.")
+            return
+        self.lbl_summary_status.setText(f"Summary written by {model} on this computer.")
+        if meeting_id == self._current_meeting_id:
+            self._render_meeting_data(result)
+
     def _render_meeting_data(self, data: Dict[str, Any]):
         self.txt_title.setText(data.get("title", "Untitled Meeting"))
 
@@ -804,6 +911,13 @@ class NotetakerView(QWidget):
         lines = []
         lines.append(f"# {data.get('title', 'Meeting Notes')}")
         lines.append(f"**Date:** {data.get('date', '')} | **Duration:** {data.get('duration', '00:00')} | **Words:** {data.get('total_words', 0)}\n")
+
+        source = str(data.get("summary_source", "") or "")
+        if source.startswith("local_model:") and data.get("summary"):
+            lines.append("## Overview")
+            lines.append(str(data.get("summary")))
+            lines.append(f"*Written on this computer by {source.split(':', 1)[1]}.*")
+            lines.append("")
 
         lines.append("## 📌 Key Decisions")
         decisions = data.get("decisions", [])

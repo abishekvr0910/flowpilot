@@ -4,10 +4,12 @@ import io
 import os
 import sys
 import logging
+import time
+import re
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import List, Optional, Dict, Any, Union
+from typing import List, Optional, Dict, Any, Tuple, Union
 import numpy as np
 
 logger = logging.getLogger("FlowPilot.STT")
@@ -78,12 +80,160 @@ try:
 except ImportError:
     HAS_REGISTRY = False
 
+
+_CUDA_DLL_DIR_HANDLES = []
+
+
+def _candidate_cuda_dll_dirs() -> List[str]:
+    """Collect candidate Windows CUDA runtime DLL directories without mutating PATH."""
+    dirs: List[str] = []
+    seen = set()
+
+    def _add(p: Optional[str]):
+        if not p:
+            return
+        norm = os.path.normcase(os.path.abspath(p))
+        if norm not in seen and os.path.isdir(p):
+            seen.add(norm)
+            dirs.append(p)
+
+    cuda_path = os.environ.get("CUDA_PATH")
+    if cuda_path:
+        _add(os.path.join(cuda_path, "bin"))
+
+    # A CUDA runtime kept beside the models (FLOWPILOT_MODEL_DIR\cuda-runtime\<lib>\bin) or in
+    # the user profile (~\.flowpilot\cuda-runtime\<lib>\bin), so a packaged build can use
+    # the GPU without a system-wide CUDA install.
+    runtime_roots = [os.path.join(os.path.expanduser("~"), ".flowpilot", "cuda-runtime")]
+    model_dir = os.environ.get("FLOWPILOT_MODEL_DIR")
+    if model_dir:
+        runtime_roots.insert(0, os.path.join(model_dir, "cuda-runtime"))
+    for runtime_root in runtime_roots:
+        if os.path.isdir(runtime_root):
+            _add(runtime_root)
+            for entry in sorted(os.listdir(runtime_root)):
+                _add(os.path.join(runtime_root, entry, "bin"))
+
+    try:
+        import site
+        roots = list(site.getsitepackages())
+        user_site = site.getusersitepackages()
+        if user_site:
+            roots.append(user_site)
+        for root in roots:
+            nv_root = os.path.join(root, "nvidia")
+            if os.path.isdir(nv_root):
+                for entry in sorted(os.listdir(nv_root)):
+                    _add(os.path.join(nv_root, entry, "bin"))
+    except Exception:
+        pass
+
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        _add(entry)
+    return dirs
+
+
+#: CUDA 12 runtime libraries CTranslate2 needs for Whisper on the GPU (cuDNN for the encoder).
+CUDA_RUNTIME_DLLS = ("cublas64_12.dll", "cublasLt64_12.dll", "cudnn64_9.dll")
+
+
+def _has_cuda_runtime_libs() -> bool:
+    """Load the CUDA 12 cuBLAS and cuDNN runtime DLLs before attempting GPU inference."""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+
+    required_dlls = CUDA_RUNTIME_DLLS
+    search_dirs: Optional[List[str]] = None
+
+    for dll_name in required_dlls:
+        try:
+            ctypes.WinDLL(dll_name)
+            continue
+        except OSError:
+            pass
+
+        if search_dirs is None:
+            search_dirs = _candidate_cuda_dll_dirs()
+        loaded = False
+        for directory in search_dirs:
+            candidate = os.path.join(directory, dll_name)
+            if not os.path.isfile(candidate):
+                continue
+            handle = None
+            try:
+                if hasattr(os, "add_dll_directory"):
+                    handle = os.add_dll_directory(directory)
+                ctypes.WinDLL(candidate)
+                if handle is not None:
+                    _CUDA_DLL_DIR_HANDLES.append(handle)
+                loaded = True
+                break
+            except OSError:
+                if handle is not None:
+                    try:
+                        handle.close()
+                    except Exception:
+                        pass
+        if not loaded:
+            return False
+    return True
+
+
+#: Minimum voiced audio before a pause checkpoint may be pre-decoded.
+#: Below this the prefix is silence (or a click), which Whisper turns into words.
+MIN_CHECKPOINT_VOICED_SEC = 0.4
+
+_PROMPT_GLOSSARY_RE = re.compile(r"(?:technical\s+)?glossary(?:\s*&\s*proper\s+nouns)?\s*:\s*(.+)$",
+                                 re.IGNORECASE | re.DOTALL)
+_ECHO_LABEL_RE = re.compile(r"\s*(?:technical\s+)?glossary(?:\s*&\s*proper\s+nouns)?\s*[:,.]?\s*", re.IGNORECASE)
+_ECHO_ITEM_RE = re.compile(r"([^,.]+?)\s*[,.]\s*")
+
+
+def strip_glossary_echo(text: str, prompt: Optional[str]) -> str:
+    """Remove a leading echo of the prompt's glossary ("glossary, GraphQL, ...").
+
+    Whisper treats the prompt as preceding text, and larger models sometimes continue it
+    when the recording starts quietly. Only an echo that begins with the glossary label is
+    removed, together with the glossary terms that follow it; dictation that merely starts
+    with one of the terms is left alone.
+    """
+    if not text or not prompt:
+        return text
+    found = _PROMPT_GLOSSARY_RE.search(prompt)
+    if not found:
+        return text
+    terms = {t.strip().rstrip(".").strip().lower() for t in found.group(1).split(",") if t.strip()}
+    lead = _ECHO_LABEL_RE.match(text)
+    if not lead or not text[:lead.end()].strip():
+        return text
+    rest = text[lead.end():]
+    while rest:
+        item = _ECHO_ITEM_RE.match(rest)
+        if item and item.group(1).strip().lower() in terms:
+            rest = rest[item.end():]
+            continue
+        if rest.strip().rstrip(".").strip().lower() in terms:
+            rest = ""
+        break
+    return rest.strip()
+
+
+#: The optional accuracy model. It runs only on an NVIDIA GPU; on the CPU it takes
+#: 8-12 s per utterance, so without a usable GPU FlowPilot uses the bundled base model.
+ACCURACY_MODEL = "large-v3-turbo"
+GPU_ONLY_MODELS = frozenset({ACCURACY_MODEL})
+GPU_ONLY_FALLBACK_MODEL = "base"
+#: Measured on an RTX 3050 4 GB: same WER as float16, 443 vs 500 ms p50, less GPU memory.
+GPU_ONLY_DEFAULT_COMPUTE = "int8_float16"
+
 class STTEngine:
     def __init__(self, config: Dict[str, Any], personalization: Optional[Any] = None):
         self.config = config
         self.personalization = personalization or (PersonalizationEngine() if HAS_REGISTRY else None)
         self.budget_manager = PromptBudgetManager()
         self._local_model: Optional[Any] = None
+        self._parakeet: Optional[Any] = None
         self._active_model_size: Optional[str] = None
         self._active_model_target: Optional[str] = None
         self._active_model_key: Optional[str] = None
@@ -180,11 +330,20 @@ class STTEngine:
     @classmethod
     def is_model_available(cls, size: str) -> bool:
         """Checks if offline model directory and model.bin exist for the given size."""
+        from engine import parakeet_engine
+        if size == parakeet_engine.PARAKEET_MODEL_ID:
+            return parakeet_engine.find_model() is not None and parakeet_engine.runtime_available()
         resolved = cls.resolve_model_path(size)
         return bool(resolved and os.path.isdir(resolved) and os.path.isfile(os.path.join(resolved, "model.bin")))
 
     def preload_model(self):
         """Asynchronously preloads local models (Faster-Whisper and specialist ASR) on CPU off the GUI thread."""
+        if self.uses_parakeet(str(self.config.get("language") or "").strip().lower()):
+            try:
+                self._get_parakeet().load()  # Whisper loads later only if another language needs it
+                return
+            except Exception as e:
+                print(f"[STT Warning] Parakeet preload failed; preloading Whisper: {e}")
         try:
             with self._model_lock:
                 self._get_local_model()
@@ -224,6 +383,60 @@ class STTEngine:
         t = threading.Thread(target=_bg_preload, name=f"PreloadSpecialist-{language}", daemon=True)
         t.start()
 
+    def _get_parakeet(self):
+        if self._parakeet is None:
+            from engine.parakeet_engine import ParakeetEngine
+            self._parakeet = ParakeetEngine()
+        return self._parakeet
+
+    def uses_parakeet(self, language: Optional[str]) -> bool:
+        """English dictation runs on Parakeet when it is the chosen, installed model."""
+        from engine.parakeet_engine import PARAKEET_MODEL_ID
+        if self.config.get("local_model_size") != PARAKEET_MODEL_ID or language != "en":
+            return False
+        try:
+            return bool(self._get_parakeet().available())
+        except Exception:
+            return False
+
+    def start_parakeet_stream(self, language: Optional[str]):
+        """A Parakeet stream for this dictation, or None when Whisper will transcribe it."""
+        if not self.uses_parakeet(language):
+            return None
+        try:
+            return self._get_parakeet().start_stream()
+        except Exception as exc:
+            logger.warning("Parakeet stream unavailable; Whisper will transcribe: %s", exc)
+            return None
+
+    @classmethod
+    def gpu_ready(cls) -> bool:
+        """True when an NVIDIA GPU and the CUDA 12 cuBLAS/cuDNN runtime are both usable."""
+        try:
+            import ctranslate2
+            if not (hasattr(ctranslate2, "get_cuda_device_count") and ctranslate2.get_cuda_device_count() > 0):
+                return False
+        except Exception:
+            return False
+        return bool(_has_cuda_runtime_libs())
+
+    def _resolve_device(self, device: str, compute: str) -> Tuple[str, str]:
+        """Pick the device and compute type actually used for the next model load."""
+        if device in ("auto", "cuda"):
+            try:
+                import ctranslate2
+                has_gpu = hasattr(ctranslate2, "get_cuda_device_count") and ctranslate2.get_cuda_device_count() > 0
+            except Exception:
+                has_gpu = False
+            if has_gpu and not self._cuda_failed and _has_cuda_runtime_libs():
+                return "cuda", ("float16" if compute == "auto" else compute)
+            if has_gpu and not self._cuda_failed:
+                logger.info("[STT] CUDA GPU detected, but the CUDA 12 cuBLAS/cuDNN runtime DLLs are unavailable; using CPU int8.")
+            device = "cpu"
+        if device == "cpu" and (compute == "auto" or "float16" in compute):
+            compute = "int8"
+        return device, compute
+
     def _get_local_model(self):
         if not HAS_FASTER_WHISPER:
             raise RuntimeError("faster-whisper is not installed. Install the local speech dependencies.")
@@ -233,30 +446,25 @@ class STTEngine:
                 raise RuntimeError("STTEngine is shut down.")
 
             requested_size = self.config.get("local_model_size", "base")
+            from engine.parakeet_engine import PARAKEET_MODEL_ID
+            if requested_size == PARAKEET_MODEL_ID:
+                requested_size = GPU_ONLY_FALLBACK_MODEL  # Whisper serves non-English and fallbacks
             if requested_size != "base" and not self.is_model_available(requested_size) and self.is_model_available("base"):
                 print(f"[STT] Configured model '{requested_size}' not found locally. Gracefully falling back to bundled 'base'.")
                 requested_size = "base"
                 self.config["local_model_size"] = "base"
+            target_device, target_compute = self._resolve_device(
+                self.config.get("device", "cpu"), self.config.get("compute_type", "int8"))
+            if (requested_size in GPU_ONLY_MODELS and target_device == "cuda"
+                    and self.config.get("compute_type", "int8") == "auto"):
+                target_compute = GPU_ONLY_DEFAULT_COMPUTE
+            if requested_size in GPU_ONLY_MODELS and target_device != "cuda":
+                if not getattr(self, "_gpu_only_fallback_noted", False):
+                    self._gpu_only_fallback_noted = True
+                    print(f"[STT] '{requested_size}' needs an NVIDIA GPU, which is not usable now; "
+                          f"using '{GPU_ONLY_FALLBACK_MODEL}' on the CPU.")
+                requested_size = GPU_ONLY_FALLBACK_MODEL
             model_target = self.resolve_model_path(requested_size)
-            target_device = self.config.get("device", "cpu")
-            target_compute = self.config.get("compute_type", "int8")
-            if target_device == "auto":
-                try:
-                    import ctranslate2
-                    if hasattr(ctranslate2, "get_cuda_device_count") and ctranslate2.get_cuda_device_count() > 0:
-                        target_device = "cuda"
-                        target_compute = "float16" if target_compute == "auto" else target_compute
-                    else:
-                        target_device = "cpu"
-                        target_compute = "int8" if target_compute == "auto" else target_compute
-                except Exception:
-                    target_device = "cpu"
-                    target_compute = "int8" if target_compute == "auto" else target_compute
-            elif target_compute == "auto":
-                target_compute = "float16" if target_device == "cuda" else "int8"
-
-            if target_device == "cuda" and self._cuda_failed:
-                target_device, target_compute = "cpu", "int8"
 
             threads = self.config.get("cpu_threads") or min(8, os.cpu_count() or 4)
             key = self.get_model_key(model_target, target_device, target_compute, threads)
@@ -288,6 +496,9 @@ class STTEngine:
                 print(f"[STT] CUDA acceleration unavailable or failed ({e}). Gracefully falling back to CPU int8...")
                 target_device = "cpu"
                 target_compute = "int8"
+                if requested_size in GPU_ONLY_MODELS:
+                    requested_size = GPU_ONLY_FALLBACK_MODEL
+                    model_target = self.resolve_model_path(requested_size)
                 key = self.get_model_key(model_target, target_device, target_compute, threads)
                 try:
                     candidate_model = WhisperModel(
@@ -371,9 +582,16 @@ class STTEngine:
         Reclaims 500MB-1.5GB of host RAM without shutting down the engine permanently.
         A subsequent transcribe request automatically re-acquires the model.
         """
+        released_parakeet = False
+        if self._parakeet is not None and getattr(self._parakeet, "_model", None) is not None:
+            try:
+                self._parakeet.close()  # reloads on the next English dictation
+                released_parakeet = True
+            except Exception as exc:
+                logger.debug("Parakeet unload failed: %s", exc)
         with self._model_lock:
             if self._active_inferences > 0 or self._shutdown:
-                return False
+                return released_parakeet
             if self._local_model is not None:
                 del self._local_model
                 self._local_model = None
@@ -385,10 +603,15 @@ class STTEngine:
                 import gc
                 gc.collect()
                 return True
-            return False
+            return released_parakeet
 
     def shutdown(self):
         """Releases model ownership and prevents subsequent executions."""
+        if self._parakeet is not None:
+            try:
+                self._parakeet.close()
+            except Exception:
+                pass
         with self._model_lock:
             self._shutdown = True
             self._model_status = "unloaded"
@@ -466,6 +689,19 @@ class STTEngine:
                 import logging
                 logging.getLogger("FlowPilot.STTEngine").warning(f"Specialist ASR failed, falling back to Whisper: {e}")
 
+        if task == "transcribe" and self.uses_parakeet(lang):
+            try:
+                t0 = time.perf_counter()
+                pcm = self._as_pcm16k(audio_data)
+                text = self._get_parakeet().transcribe(pcm)
+                return {
+                    "text": text, "detected_language": "en", "engine": "parakeet_unified_en",
+                    "duration": round(len(pcm) / 16000.0, 3),
+                    "inference_time_sec": round(time.perf_counter() - t0, 4), "task": task,
+                }
+            except Exception as e:
+                logger.warning("Parakeet failed, falling back to Whisper: %s", e)
+
         strategy = self.config.get("biasing_strategy", "initial_prompt")
 
         if strategy == "hotwords":
@@ -502,6 +738,20 @@ class STTEngine:
             hotwords = None
 
         return self._transcribe_local(audio_data, initial_prompt, lang, task=task, hotwords=hotwords)
+
+    @staticmethod
+    def _as_pcm16k(audio_data: Union[bytes, np.ndarray]) -> np.ndarray:
+        """Mono 16 kHz float32 PCM from an array or WAV bytes."""
+        if isinstance(audio_data, np.ndarray):
+            return np.ascontiguousarray(audio_data.reshape(-1), dtype=np.float32)
+        import soundfile as sf
+        audio, sr = sf.read(io.BytesIO(audio_data), dtype="float32")
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        if sr != 16000:
+            from engine.audio_recorder import resample_audio
+            audio = resample_audio(audio, int(sr), 16000)
+        return np.ascontiguousarray(audio, dtype=np.float32)
 
     def _transcribe_local(
         self,
@@ -573,7 +823,7 @@ class STTEngine:
             else:
                 whisper_lang = None if (language == "auto" or not language) else language
 
-            # Default beam_size=1 (greedy search) provides ~2x speedup on CPU while preserving accuracy
+            # Greedy decoding favors latency. Wider beams compare alternative word sequences.
             beam_size = self.config.get("beam_size", 1)
             # Pre-gated dictation audio does not require redundant VAD chunking overhead (~480ms saved)
             vad_filter = self.config.get("vad_filter", False)
@@ -642,6 +892,10 @@ class STTEngine:
                     raise e
 
             full_text = " ".join([segment.text for segment in segment_list]).strip()
+            echo_free = strip_glossary_echo(full_text, initial_prompt)
+            if echo_free != full_text:
+                logger.info("[STT] Removed a prompt glossary echo from the transcript.")
+                full_text = echo_free
             detected_language = info.language if hasattr(info, "language") else "unknown"
 
             return {
@@ -651,6 +905,19 @@ class STTEngine:
                 "duration": getattr(info, "duration", 0),
                 "task": task
             }
+
+    @staticmethod
+    def voiced_seconds(audio_16k: np.ndarray, rms_thresh: float = 0.012) -> float:
+        """Seconds of 20 ms frames at or above the pause finder's speech threshold."""
+        if not isinstance(audio_16k, np.ndarray) or audio_16k.ndim != 1:
+            return 0.0
+        frame = 320  # 20ms @ 16kHz
+        usable = (len(audio_16k) // frame) * frame
+        if usable == 0:
+            return 0.0
+        frames = audio_16k[:usable].reshape(-1, frame)
+        rms = np.sqrt(np.mean(frames * frames, axis=1))
+        return float(np.count_nonzero(rms >= rms_thresh)) * frame / 16000.0
 
     @staticmethod
     def find_pause_split_sample(
@@ -711,6 +978,11 @@ class STTEngine:
         if split_sample is None or split_sample <= 0:
             return None
         prefix_audio = np.ascontiguousarray(audio_16k[:split_sample], dtype=np.float32)
+        # A late start puts the "pause" inside the leading silence. Whisper decodes
+        # a silent prefix as words ("Okay.", "The") that would be prepended to the
+        # dictation, so only checkpoint a prefix that holds real speech.
+        if self.voiced_seconds(prefix_audio) < MIN_CHECKPOINT_VOICED_SEC:
+            return None
         res = self.transcribe(
             prefix_audio,
             custom_vocabulary=custom_vocabulary,
@@ -750,7 +1022,8 @@ class STTEngine:
             )
 
         split_sample = int(checkpoint.get("split_sample", 0))
-        if split_sample <= 0 or split_sample >= len(full_audio_16k):
+        prefix_text = (checkpoint.get("prefix_text") or "").strip()
+        if not prefix_text or split_sample <= 0 or split_sample >= len(full_audio_16k):
             return self.transcribe(
                 full_audio_16k,
                 custom_vocabulary=custom_vocabulary,
@@ -759,12 +1032,12 @@ class STTEngine:
                 profile=profile,
             )
 
-        prefix_text = (checkpoint.get("prefix_text") or "").strip()
         det_lang = checkpoint.get("detected_language", "unknown")
         tail = np.ascontiguousarray(full_audio_16k[split_sample:], dtype=np.float32)
 
-        # Fast-exit when no additional speech occurred after the pre-decoded pause boundary
-        if len(tail) < int(0.22 * 16000) or float(np.sqrt(np.mean(tail * tail))) < 0.008:
+        # A short word or a quiet last syllable can carry a negation or a name.
+        # Only skip a tail at the quantization floor of 16-bit capture.
+        if np.max(np.abs(tail)) < 1 / 32768:
             return {
                 "text": prefix_text,
                 "detected_language": det_lang,
@@ -773,6 +1046,12 @@ class STTEngine:
                 "task": task,
                 "used_prefix_checkpoint": True,
             }
+
+        if len(tail) < int(0.22 * 16000) or float(np.sqrt(np.mean(tail * tail))) < 0.008:
+            return self.transcribe(
+                full_audio_16k, custom_vocabulary=custom_vocabulary, task=task,
+                language=language, profile=profile,
+            )
 
         eff_lang = language if language is not None else self.config.get("language", "auto")
         if (not eff_lang or eff_lang == "auto") and det_lang and det_lang != "unknown":

@@ -72,7 +72,7 @@ TESTS = [
 
     ("Personalization & Bounded Prompt Budgeting (PR 3)", "tests/test_personalization_pr3.py"),
     ("Bounded Voice Editing & Atomic Transactions (PR 4)", "tests/test_voice_editor_pr4.py"),
-    ("Kiki Anime Companion Prototype & States (Gemini B)", "tests/test_kiki_companion.py"),
+    ("Kiki Anime Companion Prototype & States", "tests/test_kiki_companion.py"),
     ("Handoff Integration & Adversarial Safety", "tests/test_review_integration.py"),
     ("Voice Command Mode & Local LLM Rewriting (PR 5)", "tests/test_voice_command_and_llm.py"),
     ("Modern UI Automation & Focus Robustness", "tests/test_target_verification_modern_apps.py"),
@@ -91,6 +91,21 @@ TESTS = [
     ("Offline Tamil Synthetic & Speech Self-Test", "tests/test_tamil_offline_self_test.py"),
     ("Wispr-Flow-Class Competitive Leapfrog Upgrades", "tests/test_wispr_leapfrog_upgrades.py"),
     ("Single-Instance IPC Window Activation & Tray UX", "tests/test_single_instance_ipc.py"),
+    ("Idle Microphone Stream Backoff", "tests/test_idle_mic_backoff.py"),
+    ("Slice 1 Dictation Safety, Hook Worker & Profile Isolation", "tests/test_slice1_dictation_safety.py"),
+    ("Hotkey Conflict Notice (Error Only Without a Working Dictation Shortcut)", "tests/test_hotkey_conflict_notice.py"),
+    ("Keep Microphone Ready, Recording-Ready Cue & Settings Saves", "tests/test_keep_mic_ready.py"),
+    ("Clipboard Snapshot & Conditional Restore After Paste", "tests/test_clipboard_restore.py"),
+    ("Paired VB-Cable Head-to-Head Benchmark Runner", "tests/test_paired_head_to_head.py"),
+    ("Theme Pack Validation & Speech Event Contract", "tests/test_theme_packs.py"),
+    ("Word Reveal Renderer & Passive Theme Overlay", "tests/test_theme_overlay.py"),
+    ("Corner Cat Perch: Wake, Single Hop & Session Guards", "tests/test_corner_cat.py"),
+    ("Local API Attack Surface: Rebinding, Traversal & WebSocket Guards", "tests/test_api_attack_surface.py"),
+    ("GPU Accuracy Mode: Turbo on CUDA, Never on CPU", "tests/test_gpu_accuracy_mode.py"),
+    ("Meeting Summaries by a Local Model: Grounding, Fallback & Loopback", "tests/test_meeting_summarizer.py"),
+    ("Cross-App Harness Safety: No Keys Into Other Apps", "tests/test_cross_app_harness.py"),
+    ("Parakeet English: Model, Streaming Feed & Whisper Fallback", "tests/test_parakeet_engine.py"),
+    ("Parakeet Dictation: Streamed Text, Cancel & Quiet-Stop Tail", "tests/test_parakeet_dictation.py"),
 ]
 
 

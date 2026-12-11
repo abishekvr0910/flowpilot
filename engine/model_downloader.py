@@ -8,11 +8,15 @@ setup-time asset acquisition from real-time speech processing.
 """
 
 import os
+import re
 import sys
 import time
 import hashlib
+import http.client
 import logging
 import tempfile
+import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,6 +103,19 @@ MODEL_REGISTRY: Dict[str, List[ModelFileSpec]] = {
 }
 
 
+def _parakeet_specs() -> List[ModelFileSpec]:
+    from engine import parakeet_engine as pe
+    return [ModelFileSpec(
+        name=pe.MODEL_FILENAME,
+        url=f"https://huggingface.co/{pe.MODEL_REPO}/resolve/{pe.MODEL_REVISION}/{pe.MODEL_FILENAME}",
+        size=pe.MODEL_BYTES,
+        sha256=pe.MODEL_SHA256,
+    )]
+
+
+MODEL_REGISTRY["parakeet-en"] = _parakeet_specs()
+
+
 def get_model_specs(size: str = "small") -> List[ModelFileSpec]:
     """Returns the expected file specifications for a given model size."""
     size_clean = str(size).strip().lower()
@@ -133,7 +150,13 @@ def get_target_model_dir(size: str = "small") -> Path:
     size_clean = str(size).strip().lower()
     get_model_specs(size_clean)
 
-    dir_name = f"indicconformer-{size_clean.split('-')[-1]}" if size_clean.startswith("indicconformer") else f"faster-whisper-{size_clean}"
+    if size_clean.startswith("indicconformer"):
+        dir_name = f"indicconformer-{size_clean.split('-')[-1]}"
+    elif size_clean == "parakeet-en":
+        from engine.parakeet_engine import MODEL_DIR_NAME
+        dir_name = MODEL_DIR_NAME
+    else:
+        dir_name = f"faster-whisper-{size_clean}"
 
     env_dir = os.environ.get("FLOWPILOT_MODEL_DIR")
     if env_dir:
@@ -200,24 +223,55 @@ def verify_model_integrity(
     return True, f"All {len(specs)} model files verified with valid SHA-256.", per_file
 
 
+_CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+)$", re.IGNORECASE)
+
+
+def _parse_content_range(header_value: Optional[str]) -> Optional[Tuple[int, int, int]]:
+    """Parse an HTTP Content-Range header ('bytes start-end/total') into (start, end, total)."""
+    if not header_value:
+        return None
+    match = _CONTENT_RANGE_RE.match(header_value.strip())
+    if not match:
+        return None
+    start, end, total = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    if start <= end < total:
+        return start, end, total
+    return None
+
+
+def _validate_download_url(url: str, allow_insecure_loopback: bool = False) -> None:
+    """Enforce HTTPS for model downloads, allowing HTTP only on loopback during tests."""
+    parsed = urllib.parse.urlsplit(url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme == "https" and parsed.netloc:
+        return
+    if allow_insecure_loopback and scheme == "http" and (parsed.hostname or "").lower() in ("127.0.0.1", "localhost"):
+        return
+    raise ValueError(f"Insecure model URL scheme: {url}")
+
+
 def download_model(
     size: str = "small",
     target_dir: Optional[Union[str, Path]] = None,
     progress_callback: Optional[Callable[[int, int, int, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
     timeout: int = 60,
+    max_retries: int = 3,
+    _allow_insecure_loopback: bool = False,
 ) -> Tuple[bool, str, Path]:
     """
-    Downloads model files directly to target_dir with streaming progress and atomic verification.
+    Downloads model files directly to target_dir with resumable HTTP Range support,
+    streaming progress, and atomic SHA-256 verification.
     Dictation remains strictly offline; this function is exclusively invoked by explicit
     user onboarding actions.
 
     Arguments:
-        size: "small" or "base"
+        size: "small", "base", or "indicconformer-ta"
         target_dir: Path to directory (resolved automatically if None)
         progress_callback: callback(percent, bytes_downloaded, total_bytes, current_file)
         cancel_check: callable returning True if download was cancelled by user
         timeout: socket timeout in seconds
+        max_retries: maximum retry attempts per file on transient errors or mismatched Range
 
     Returns:
         (success, status_message, target_directory)
@@ -236,13 +290,14 @@ def download_model(
         return True, "Model is already present and fully verified.", dest
 
     logger.info("Starting model download for '%s' into '%s' (total %d bytes)", size, dest, total_bytes)
+    attempts = max(1, int(max_retries))
 
     for spec in specs:
         if cancel_check and cancel_check():
             return False, "Download cancelled by user.", dest
 
         file_dest = dest / spec.name
-        temp_dest = None
+        part_dest = dest / f".{spec.name}.part"
 
         # Check if this individual file is already complete and verified
         if file_dest.is_file() and file_dest.stat().st_size == spec.size:
@@ -253,60 +308,177 @@ def download_model(
                     progress_callback(pct, bytes_completed_prior, total_bytes, spec.name)
                 continue
 
-        # Download to temporary file
-        logger.info("Downloading %s (%d bytes) from %s", spec.name, spec.size, spec.url)
         try:
-            with tempfile.NamedTemporaryFile(
-                prefix=f".{spec.name}.", suffix=".tmp", dir=dest, delete=False
-            ) as temp_file:
-                temp_dest = Path(temp_file.name)
-            if not spec.url.startswith("https://"):
-                raise ValueError(f"Insecure model URL scheme: {spec.url}")
-            req = urllib.request.Request(
-                spec.url,
-                headers={"User-Agent": "FlowPilot-Model-Downloader/3.1 (Windows; OfflineDictation)"},
-            )
-            with urllib.request.urlopen(req, timeout=timeout) as response:  # nosec B310
-                file_size = int(response.headers.get("content-length", spec.size))
-                downloaded_file_bytes = 0
-                hasher = hashlib.sha256()
+            _validate_download_url(spec.url, allow_insecure_loopback=_allow_insecure_loopback)
+        except ValueError as exc:
+            err_msg = f"Failed to download {spec.name}: {exc}"
+            logger.error(err_msg)
+            return False, err_msg, dest
 
-                with open(temp_dest, "wb") as out_f:
-                    while True:
-                        if cancel_check and cancel_check():
-                            out_f.close()
-                            if temp_dest.exists():
-                                temp_dest.unlink(missing_ok=True)
-                            return False, "Download cancelled by user.", dest
+        # Inspect deterministic .part file before starting HTTP requests
+        existing_bytes = 0
+        if part_dest.is_file():
+            existing_bytes = part_dest.stat().st_size
+            if existing_bytes == spec.size:
+                if compute_file_sha256(part_dest) == spec.sha256.lower():
+                    try:
+                        part_dest.replace(file_dest)
+                    except Exception as exc:
+                        part_dest.unlink(missing_ok=True)
+                        err_msg = f"Failed to download {spec.name}: {exc}"
+                        logger.error(err_msg)
+                        return False, err_msg, dest
+                    bytes_completed_prior += spec.size
+                    if progress_callback:
+                        pct = int((bytes_completed_prior / total_bytes) * 100)
+                        progress_callback(pct, bytes_completed_prior, total_bytes, spec.name)
+                    continue
+                part_dest.unlink(missing_ok=True)
+                existing_bytes = 0
+            elif existing_bytes > spec.size:
+                part_dest.unlink(missing_ok=True)
+                existing_bytes = 0
 
-                        chunk = response.read(65536)
-                        if not chunk:
-                            break
-                        out_f.write(chunk)
-                        hasher.update(chunk)
-                        downloaded_file_bytes += len(chunk)
+        logger.info("Downloading %s (%d bytes, resume_offset=%d) from %s", spec.name, spec.size, existing_bytes, spec.url)
+        last_error: Optional[str] = None
+        completed_file = False
 
-                        if progress_callback:
-                            current_total = bytes_completed_prior + downloaded_file_bytes
-                            pct = min(99, int((current_total / total_bytes) * 100))
-                            progress_callback(pct, current_total, total_bytes, spec.name)
+        for attempt in range(attempts):
+            if cancel_check and cancel_check():
+                return False, "Download cancelled by user.", dest
 
-            # Verify downloaded temp file
-            actual_hash = hasher.hexdigest().lower()
-            if actual_hash != spec.sha256.lower():
-                temp_dest.unlink(missing_ok=True)
-                err_msg = f"Checksum verification failed for {spec.name} (expected {spec.sha256}, got {actual_hash})"
+            headers = {"User-Agent": "FlowPilot-Model-Downloader/3.2 (Windows; OfflineDictation)"}
+            if existing_bytes > 0:
+                headers["Range"] = f"bytes={existing_bytes}-"
+            req = urllib.request.Request(spec.url, headers=headers)
+
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as response:  # nosec B310
+                    raw_status = getattr(response, "status", None)
+                    status_code = raw_status if isinstance(raw_status, int) else 200
+                    resp_headers = getattr(response, "headers", None) or {}
+
+                    if existing_bytes > 0 and status_code == 206:
+                        content_range = resp_headers.get("Content-Range") or resp_headers.get("content-range")
+                        parsed = _parse_content_range(content_range)
+                        if parsed is None or parsed[0] != existing_bytes or parsed[2] != spec.size:
+                            logger.warning(
+                                "Unexpected Content-Range %r for %s (expected start=%d, total=%d); restarting from 0",
+                                content_range, spec.name, existing_bytes, spec.size,
+                            )
+                            part_dest.unlink(missing_ok=True)
+                            existing_bytes = 0
+                            last_error = f"Invalid Content-Range for {spec.name}: {content_range}"
+                            continue
+                        open_mode = "ab"
+                        downloaded_file_bytes = existing_bytes
+                    else:
+                        cl_raw = resp_headers.get("Content-Length") or resp_headers.get("content-length")
+                        if cl_raw is not None and str(cl_raw).strip().isdigit():
+                            if int(str(cl_raw).strip()) > spec.size:
+                                part_dest.unlink(missing_ok=True)
+                                err_msg = (
+                                    f"Oversized response for {spec.name}: "
+                                    f"expected {spec.size} bytes, server advertised {cl_raw}"
+                                )
+                                logger.error(err_msg)
+                                return False, err_msg, dest
+                        open_mode = "wb"
+                        downloaded_file_bytes = 0
+
+                    with open(part_dest, open_mode) as out_f:
+                        while True:
+                            if cancel_check and cancel_check():
+                                return False, "Download cancelled by user.", dest
+
+                            chunk = response.read(65536)
+                            if not chunk:
+                                break
+                            if downloaded_file_bytes + len(chunk) > spec.size:
+                                out_f.close()
+                                part_dest.unlink(missing_ok=True)
+                                err_msg = (
+                                    f"Oversized payload for {spec.name}: "
+                                    f"exceeded expected {spec.size} bytes"
+                                )
+                                logger.error(err_msg)
+                                return False, err_msg, dest
+
+                            out_f.write(chunk)
+                            downloaded_file_bytes += len(chunk)
+
+                            if progress_callback:
+                                current_total = bytes_completed_prior + downloaded_file_bytes
+                                pct = min(99, int((current_total / total_bytes) * 100))
+                                progress_callback(pct, current_total, total_bytes, spec.name)
+
+                            if cancel_check and cancel_check():
+                                return False, "Download cancelled by user.", dest
+
+                if downloaded_file_bytes < spec.size:
+                    existing_bytes = downloaded_file_bytes
+                    last_error = f"Incomplete download for {spec.name} ({downloaded_file_bytes}/{spec.size} bytes)"
+                    logger.warning("%s (attempt %d/%d)", last_error, attempt + 1, attempts)
+                    continue
+
+                # Verify full SHA-256 checksum before promoting .part -> final file
+                actual_hash = compute_file_sha256(part_dest)
+                if actual_hash != spec.sha256.lower():
+                    part_dest.unlink(missing_ok=True)
+                    err_msg = f"Checksum verification failed for {spec.name} (expected {spec.sha256}, got {actual_hash})"
+                    logger.error(err_msg)
+                    return False, err_msg, dest
+
+                try:
+                    part_dest.replace(file_dest)
+                except Exception as exc:
+                    part_dest.unlink(missing_ok=True)
+                    err_msg = f"Failed to download {spec.name}: {exc}"
+                    logger.error(err_msg)
+                    return False, err_msg, dest
+
+                bytes_completed_prior += spec.size
+                completed_file = True
+                break
+
+            except urllib.error.HTTPError as http_err:
+                try:
+                    http_err.close()
+                except Exception:
+                    pass
+                if http_err.code == 416 and existing_bytes > 0:
+                    logger.warning("HTTP 416 for %s at offset %d; restarting from 0", spec.name, existing_bytes)
+                    part_dest.unlink(missing_ok=True)
+                    existing_bytes = 0
+                    last_error = f"HTTP 416 for {spec.name}"
+                    continue
+                err_msg = f"Failed to download {spec.name}: HTTP {http_err.code} {http_err.reason}"
+                if 500 <= http_err.code < 600 and attempt + 1 < attempts:
+                    last_error = err_msg
+                    time.sleep(min(1.5, 0.25 * (attempt + 1)))
+                    continue
                 logger.error(err_msg)
                 return False, err_msg, dest
 
-            # Atomic replace
-            temp_dest.replace(file_dest)
-            bytes_completed_prior += spec.size
+            except (urllib.error.URLError, TimeoutError, OSError, http.client.IncompleteRead) as exc:
+                existing_bytes = part_dest.stat().st_size if part_dest.is_file() else 0
+                last_error = f"Failed to download {spec.name}: {exc}"
+                if attempt + 1 < attempts:
+                    logger.warning("Transient error downloading %s (attempt %d/%d, saved %d bytes): %s",
+                                   spec.name, attempt + 1, attempts, existing_bytes, exc)
+                    time.sleep(min(1.5, 0.25 * (attempt + 1)))
+                    continue
+                logger.error(last_error)
+                return False, last_error, dest
 
-        except Exception as e:
-            if temp_dest is not None and temp_dest.exists():
-                temp_dest.unlink(missing_ok=True)
-            err_msg = f"Failed to download {spec.name}: {e}"
+            except Exception as exc:
+                part_dest.unlink(missing_ok=True)
+                err_msg = f"Failed to download {spec.name}: {exc}"
+                logger.error(err_msg)
+                return False, err_msg, dest
+
+        if not completed_file:
+            err_msg = last_error or f"Failed to download {spec.name} after {attempts} attempts"
             logger.error(err_msg)
             return False, err_msg, dest
 

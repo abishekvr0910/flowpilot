@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "verdant-arcana",
+  "name": "Verdant Arcana",
+  "words": {
+    "effect": "arcane_pulse",
+    "color": "#EAF7EF",
+    "accent": "#36CE84",
+    "glow_alpha": 120
+  },
+  "reveal": {
+    "word_ms": 55,
+    "hold_ms": 2400
+  },
+  "character": {
+    "renderer": "verdigris"
+  }
+}

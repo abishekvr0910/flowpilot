@@ -37,7 +37,7 @@ from engine.stt_engine import STTEngine
 from scripts.interactive_physical_mic_test import classify_hardware_bus
 
 DEFAULT_GGUF_PATHS = [
-    Path(r"C:\Users\moham\.gemini\antigravity-cli\brain\8d265aff-d454-486a-b3e9-3f924dbca464\scratch\models\qwen2.5-0.5b-instruct-q4_k_m.gguf"),
+    *([Path(os.environ["FLOWPILOT_SLM_GGUF"])] if os.environ.get("FLOWPILOT_SLM_GGUF") else []),
     PROJECT_ROOT / "models" / "qwen2.5-0.5b-instruct-q4_k_m.gguf",
 ]
 

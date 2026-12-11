@@ -8,6 +8,8 @@ import logging
 from typing import Optional, Tuple, Dict, Any, List
 import pyperclip
 import psutil
+from engine import clipboard_snapshot
+from engine.clipboard_snapshot import ClipboardSnapshot
 from engine.windows_integrity import target_has_higher_integrity
 
 logger = logging.getLogger("FlowPilot.TextInjector")
@@ -50,13 +52,61 @@ class InjectionResult:
     def is_confirmed(self) -> bool:
         return self.status == InjectionStatus.CONFIRMED_INSERTED
 
+KEYEVENTF_KEYUP_FLAG = 0x0002
+KEYEVENTF_UNICODE_FLAG = 0x0004
+_VK_SHIFT = 0x10
+_VK_RETURN = 0x0D
+
+
+def build_typing_events(text: str, use_virtual_keys: bool = False, vk_scan=None) -> List[Tuple[int, int, int]]:
+    """Plan SendInput key events that type ``text`` as ``(vk, scan, flags)`` tuples.
+
+    Unicode mode sends every character as KEYEVENTF_UNICODE (VK_PACKET) input.
+    Virtual-key mode types each character the current layout can produce with its
+    real key, plus Shift when needed, because PSReadLine in a classic console drops
+    VK_PACKET input. Characters with no key, or that need Ctrl/Alt (AltGr), still
+    go through Unicode input. Newlines become Enter.
+    """
+    if vk_scan is None:
+        vk_scan = win32api.VkKeyScan if HAS_WIN32 else (lambda _ch: -1)
+    events: List[Tuple[int, int, int]] = []
+    for ch in text:
+        if ch == "\r":
+            continue
+        if ch == "\n":
+            events += [(_VK_RETURN, 0, 0), (_VK_RETURN, 0, KEYEVENTF_KEYUP_FLAG)]
+            continue
+        if use_virtual_keys:
+            try:
+                code = int(vk_scan(ch))
+            except Exception:
+                code = -1
+            mods = (code >> 8) & 0xFF if code >= 0 else 0xFF
+            vk = code & 0xFF if code >= 0 else 0
+            if code >= 0 and vk not in (0, 0xFF) and not mods & 0x06:
+                shift = bool(mods & 0x01)
+                if shift:
+                    events.append((_VK_SHIFT, 0, 0))
+                events += [(vk, 0, 0), (vk, 0, KEYEVENTF_KEYUP_FLAG)]
+                if shift:
+                    events.append((_VK_SHIFT, 0, KEYEVENTF_KEYUP_FLAG))
+                continue
+        encoded = ch.encode("utf-16-le")
+        for i in range(0, len(encoded), 2):
+            unit = int.from_bytes(encoded[i:i + 2], "little")
+            events += [(0, unit, KEYEVENTF_UNICODE_FLAG), (0, unit, KEYEVENTF_UNICODE_FLAG | KEYEVENTF_KEYUP_FLAG)]
+    return events
+
+
 class TextInjector:
     """
     High-reliability Windows text injector with authoritative truthfulness contracts.
     - Truthful result statuses: CONFIRMED_INSERTED vs SENT_UNVERIFIED vs FAILED_RECOVERY_AVAILABLE.
     - Focus-verified dispatch: aborts if active foreground switched away from target window.
     - Robust against Windows clipboard lock contention (retry loop with backoff).
-    - Preserves existing clipboard contents safely without racing.
+    - Restores every clipboard format it can put back exactly, and only while the
+      clipboard still holds its own write; content it cannot restore is left
+      untouched and the text is delivered without the clipboard.
     - Verifies target window focus and uses AttachThreadInput / SwitchToThisWindow.
     - Handles terminal consoles and Unicode scripts cleanly.
     - Provides in-memory recovery buffer for instant manual re-copying.
@@ -67,8 +117,25 @@ class TextInjector:
     last_target_title: str = ""
     _restore_lock = threading.Lock()
     _restore_timer: Optional[threading.Timer] = None
-    _original_clipboard: Optional[str] = None
+    # Clipboard formats captured before the paste staged the dictation.
+    _original_clipboard: Optional[ClipboardSnapshot] = None
+    # Sequence number of the dictation staged for the current paste.
     _last_copy_seq: Optional[int] = None
+    # Sequence number of the most recent native clipboard write (any caller).
+    _last_write_seq: Optional[int] = None
+    #: Unassigned virtual key sent inside the Alt focus bypass so no window sees a lone Alt tap.
+    MENU_MASK_VK = 0xE8
+
+    # Active Windows delayed-render clipboard lease for consumer read-receipt timing.
+    _active_clipboard_lease: Optional[Any] = None
+    _restore_generation: int = 0
+    _paste_in_flight_gen: Optional[int] = None
+    _consumed_in_gen: Optional[int] = None
+
+    CLIPBOARD_KEPT_MESSAGE = (
+        "Your clipboard holds content FlowPilot can't put back exactly, so it was left untouched "
+        "and this multi-line dictation was not pasted. Use Copy Last Dictation to paste it."
+    )
 
     @classmethod
     def _is_flowpilot_window(cls, hwnd: Optional[int]) -> bool:
@@ -188,86 +255,172 @@ class TextInjector:
                 return None
 
     @classmethod
-    def _exclude_clipboard_from_history_and_cloud(cls) -> bool:
-        """Request Windows history/cloud exclusion; third-party readers may ignore it."""
-        if not HAS_WIN32 or sys.platform != "win32":
-            return False
-        try:
-            # pywin32 owns native HANDLE conversion on both 32-bit and 64-bit hosts.
-            import win32clipboard
-            for attempt in range(3):
-                try:
-                    win32clipboard.OpenClipboard()
-                    break
-                except Exception:
-                    if attempt == 2:
-                        return False
-                    time.sleep(0.01)
-            try:
-                for name, value in (
-                    ("ExcludeClipboardContentFromMonitorProcessing", 1),
-                    ("CanIncludeInClipboardHistory", 0),
-                    ("CanUploadToCloudClipboard", 0),
-                ):
-                    fmt = win32clipboard.RegisterClipboardFormat(name)
-                    if not fmt:
-                        return False
-                    win32clipboard.SetClipboardData(fmt, value.to_bytes(4, "little"))
-                return True
-            finally:
-                win32clipboard.CloseClipboard()
-        except Exception:
-            logger.debug("Windows clipboard exclusion markers could not be applied.", exc_info=True)
-            return False
+    def _uses_native_clipboard(cls) -> bool:
+        return HAS_WIN32 and sys.platform == "win32"
 
     @classmethod
     def _safe_clipboard_copy(cls, text: str, max_retries: int = 8, retry_delay: float = 0.08) -> bool:
-        """Copies text to clipboard with retry backoff, lock recovery, and Windows history/cloud exclusion."""
+        """Copies text to the clipboard with retry backoff.
+
+        On Windows the text and the history/cloud exclusion markers are written in one
+        clipboard ownership operation, and the write's sequence number is recorded in
+        ``_last_write_seq`` so a later restore can tell this write from a user copy.
+        """
+        last_error: Optional[BaseException] = None
         for attempt in range(max_retries):
             try:
-                pyperclip.copy(text)
-                if sys.platform == "win32":
-                    try:
-                        cls._exclude_clipboard_from_history_and_cloud()
-                    except Exception:
-                        pass
-                    try:
-                        import ctypes
-                        ctypes.windll.kernel32.SetLastError(0)
-                    except Exception:
-                        pass
-                return True
-            except Exception as e:
-                if sys.platform == "win32":
-                    try:
-                        import ctypes
-                        ctypes.windll.user32.CloseClipboard()
-                        ctypes.windll.kernel32.SetLastError(0)
-                    except Exception:
-                        pass
-                if attempt == max_retries - 1:
-                    print(f"[Injector Warning] Clipboard copy failed after {max_retries} attempts: {e}")
-                    if sys.platform == "win32":
-                        try:
-                            import ctypes
-                            ctypes.windll.kernel32.SetLastError(0)
-                        except Exception:
-                            pass
-                    return False
+                if cls._uses_native_clipboard():
+                    seq = clipboard_snapshot.write_text(text)
+                    if seq is not None:
+                        cls._last_write_seq = seq
+                        return True
+                else:
+                    pyperclip.copy(text)
+                    return True
+            except Exception as exc:
+                last_error = exc
+            if attempt < max_retries - 1:
                 time.sleep(retry_delay * (attempt + 1))
+        print(f"[Injector Warning] Clipboard copy failed after {max_retries} attempts"
+              f"{f': {last_error}' if last_error else ''}")
         return False
+
+    _DEFAULT_SAFE_CLIPBOARD_COPY = _safe_clipboard_copy.__func__
+
+    @classmethod
+    def _safe_clipboard_copy_is_default(cls) -> bool:
+        return getattr(cls._safe_clipboard_copy, "__func__", None) is cls._DEFAULT_SAFE_CLIPBOARD_COPY
+
+    @classmethod
+    def _capture_clipboard(cls) -> Optional[ClipboardSnapshot]:
+        """Capture the clipboard before staging a paste.
+
+        Windows captures every restorable format. Other platforms keep text only, and
+        return None when the clipboard cannot be read (paste proceeds without a restore).
+        """
+        if cls._uses_native_clipboard():
+            return clipboard_snapshot.capture()
+        text = cls._safe_clipboard_paste()
+        return None if text is None else ClipboardSnapshot.from_text(text)
+
+    @classmethod
+    def _clipboard_still_ours(cls) -> bool:
+        """True while the clipboard still holds the dictation staged for the last paste."""
+        if cls._last_copy_seq is None:
+            return False
+        if cls._uses_native_clipboard():
+            return clipboard_snapshot.current_sequence() == cls._last_copy_seq
+        return cls._safe_clipboard_paste() == cls.last_injected_text
+
+    @classmethod
+    def _restore_clipboard(cls, snapshot: ClipboardSnapshot, expected_text: str,
+                           expected_seq: Optional[int]) -> str:
+        """Put the captured clipboard back unless the user copied something newer."""
+        if cls._uses_native_clipboard():
+            outcome = clipboard_snapshot.restore_if_unchanged(snapshot, expected_seq, expected_text)
+            logger.info("Clipboard restore after paste: %s", outcome)
+            return outcome
+        current = cls._safe_clipboard_paste()
+        if current is None or (current != expected_text and current.strip() != expected_text.strip()):
+            return clipboard_snapshot.SKIPPED_NEWER_COPY
+        cur_seq = cls._get_clipboard_sequence_number()
+        if expected_seq is not None and cur_seq is not None and cur_seq != expected_seq:
+            return clipboard_snapshot.SKIPPED_NEWER_COPY
+        cls._safe_clipboard_copy(snapshot.text() or "")
+        return clipboard_snapshot.RESTORED
+
+    @classmethod
+    def _deliver_without_clipboard(cls, text: str, target_hwnd: Optional[int], verify_confirmation: bool,
+                                   expected_token: Optional[str], before_buffer: Optional[str]) -> InjectionResult:
+        """Deliver text while leaving clipboard content FlowPilot cannot restore untouched.
+
+        Single-line text is typed as Unicode keystrokes. Multi-line text is held for
+        Copy Last instead, because Enter would send a chat message or submit a form.
+        """
+        cls.last_injected_text = text
+        if "\n" in text or "\r" in text:
+            return InjectionResult(
+                status=InjectionStatus.FAILED_RECOVERY_AVAILABLE, target_hwnd=target_hwnd,
+                error_message=cls.CLIPBOARD_KEPT_MESSAGE, recovery_available=True,
+            )
+        if not cls.inject_unicode_sendinput(text, target_hwnd):
+            return InjectionResult(
+                status=InjectionStatus.SENT_UNVERIFIED, target_hwnd=target_hwnd,
+                error_message="Typing could not be confirmed. Check the target before retrying.",
+                recovery_available=True,
+            )
+        if verify_confirmation and target_hwnd:
+            check_val = expected_token if expected_token is not None else text.strip()
+            if cls._verify_new_text_injected(check_val, target_hwnd, before_buffer, timeout=0.6):
+                return InjectionResult(status=InjectionStatus.CONFIRMED_INSERTED,
+                                       chars_sent=len(text), target_hwnd=target_hwnd)
+        return InjectionResult(status=InjectionStatus.SENT_UNVERIFIED, chars_sent=len(text),
+                               target_hwnd=target_hwnd)
+
+    @classmethod
+    def _close_active_clipboard_lease(cls, for_restore: bool = True) -> None:
+        with cls._restore_lock:
+            lease = cls._active_clipboard_lease
+            cls._active_clipboard_lease = None
+        if lease is not None:
+            try:
+                if for_restore:
+                    lease.suppress_receipts()
+                lease.close(for_restore=for_restore)
+            except Exception:
+                logger.debug("Clipboard lease cleanup failed", exc_info=True)
+
+    @classmethod
+    def _on_clipboard_consumed(cls, gen: int, updated_seq: int, text: str, quiet_sec: float) -> None:
+        """Shorten clipboard hold to quiet period after consumer reads delayed format.
+
+        Timing signal only: never changes InjectionStatus confirmation.
+        """
+        with cls._restore_lock:
+            if gen != cls._restore_generation or cls._original_clipboard is None:
+                return
+            cls._last_copy_seq = updated_seq
+            cls._consumed_in_gen = gen
+            if cls._paste_in_flight_gen == gen:
+                return
+            if cls._restore_timer is not None:
+                try:
+                    cls._restore_timer.cancel()
+                except Exception:
+                    pass
+                cls._restore_timer = None
+            cls._schedule_clipboard_restore_locked(text, updated_seq, quiet_sec)
+
+    @classmethod
+    def _on_clipboard_ownership_lost(cls, gen: int) -> None:
+        """Cancel pending restore if another app overwrote the clipboard."""
+        with cls._restore_lock:
+            if gen != cls._restore_generation:
+                return
+            if cls._restore_timer is not None:
+                try:
+                    cls._restore_timer.cancel()
+                except Exception:
+                    pass
+                cls._restore_timer = None
+            cls._original_clipboard = None
+            cls._active_clipboard_lease = None
 
     @classmethod
     def _fallback_to_clipboard(cls, text: str) -> None:
         """Copies text to clipboard for manual recovery and cancels any clipboard restoration timer."""
         cls.last_injected_text = text
+        with cls._restore_lock:
+            cls._restore_generation += 1
+            cls._original_clipboard = None
+            if cls._restore_timer:
+                try:
+                    cls._restore_timer.cancel()
+                except Exception:
+                    pass
+                cls._restore_timer = None
+        cls._close_active_clipboard_lease(for_restore=True)
         cls._safe_clipboard_copy(text)
-        if cls._restore_timer:
-            try:
-                cls._restore_timer.cancel()
-            except Exception:
-                pass
-            cls._restore_timer = None
 
     @classmethod
     def _safe_clipboard_paste(cls, max_retries: int = 5, retry_delay: float = 0.05) -> Optional[str]:
@@ -341,8 +494,8 @@ class TextInjector:
             attached = []
             for a, b in pairs:
                 try:
-                    if win32process.AttachThreadInput(a, b, True):
-                        attached.append((a, b))
+                    win32process.AttachThreadInput(a, b, True)
+                    attached.append((a, b))
                 except Exception:
                     pass
 
@@ -356,6 +509,15 @@ class TextInjector:
                 pass
             finally:
                 if alt_pressed:
+                    try:
+                        # A lone Alt press and release opens the menu bar or Office's ribbon
+                        # shortcuts in the newly focused window, which takes keyboard focus
+                        # off the document. An unassigned key in between masks the tap.
+                        extra = cls.FLOWPILOT_SYNTHETIC_EXTRA_INFO
+                        win32api.keybd_event(cls.MENU_MASK_VK, 0, 0, extra)
+                        win32api.keybd_event(cls.MENU_MASK_VK, 0, win32con.KEYEVENTF_KEYUP, extra)
+                    except Exception:
+                        pass
                     try:
                         win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
                     except Exception:
@@ -643,7 +805,12 @@ class TextInjector:
                     error_message="Terminal text contains a newline. Copy Last and paste it manually.",
                     recovery_available=True,
                 )
-            if cls.inject_unicode_sendinput(text, target_hwnd):
+            classic_console = False
+            try:
+                classic_console = win32gui.GetClassName(target_hwnd).lower() == "consolewindowclass"
+            except Exception:
+                pass
+            if cls.inject_unicode_sendinput(text, target_hwnd, use_virtual_keys=classic_console):
                 return InjectionResult(
                     status=InjectionStatus.SENT_UNVERIFIED,
                     chars_sent=len(text), target_hwnd=target_hwnd,
@@ -655,15 +822,35 @@ class TextInjector:
                 recovery_available=True,
             )
 
-        # 2. Coordinate clipboard backup without race conditions
+        # 2. Capture the clipboard before staging the dictation. A restore still pending
+        # from the previous paste holds the user's content, so keep that snapshot while
+        # the clipboard still holds the previous dictation.
+        snapshot: Optional[ClipboardSnapshot] = None
+        old_lease: Optional[Any] = None
         with cls._restore_lock:
+            cls._restore_generation += 1
+            paste_gen = cls._restore_generation
+            cls._paste_in_flight_gen = paste_gen
+            cls._consumed_in_gen = None
+            restore_pending = cls._restore_timer is not None
             if cls._restore_timer is not None:
                 cls._restore_timer.cancel()
                 cls._restore_timer = None
             if preserve_clipboard:
-                current_clip = cls._safe_clipboard_paste()
-                if current_clip != cls.last_injected_text or cls._original_clipboard is None:
-                    cls._original_clipboard = current_clip
+                if restore_pending and cls._original_clipboard is not None and cls._clipboard_still_ours():
+                    snapshot = cls._original_clipboard
+                else:
+                    snapshot = cls._capture_clipboard()
+            cls._original_clipboard = snapshot if snapshot is not None and snapshot.faithful else None
+            old_lease, cls._active_clipboard_lease = cls._active_clipboard_lease, None
+            if old_lease is not None:
+                old_lease.suppress_receipts()
+
+        if old_lease is not None:
+            try:
+                old_lease.close(for_restore=True)
+            except Exception:
+                pass
 
         cls.last_injected_text = text
         try:
@@ -690,44 +877,83 @@ class TextInjector:
         key_dwell_sec = 0.050 if is_remote else (0.040 if is_slow else 0.02)
         post_paste_delay = 0.15 if is_remote else (0.10 if is_slow else 0.06)
         clipboard_hold_sec = 5.0 if is_remote else (3.5 if is_slow else 1.8)
+        clipboard_quiet_sec = 0.75 if is_remote else (0.45 if is_slow else 0.25)
+
+        if snapshot is not None and not snapshot.faithful:
+            logger.info("Clipboard left untouched (%s); delivering without the clipboard.", snapshot.reason)
+            with cls._restore_lock:
+                if cls._paste_in_flight_gen == paste_gen:
+                    cls._paste_in_flight_gen = None
+            return cls._deliver_without_clipboard(text, target_hwnd, verify_confirmation,
+                                                  expected_token, before_buffer)
 
         keys_dispatch_started = False
         try:
-            # 3. Copy text to clipboard with lock retry
-            if not cls._safe_clipboard_copy(text):
-                # Attempt direct Win32 EM_REPLACESEL on child edit control (e.g. RichEditD2DPT / Edit)
-                edit_ctrl = cls._find_edit_control(target_hwnd) if target_hwnd else None
-                if edit_ctrl and edit_ctrl != target_hwnd:
-                    try:
-                        import ctypes
-                        keys_dispatch_started = True
-                        ctypes.windll.user32.SendMessageW(edit_ctrl, 0x00C2, 1, text)
-                        cls.last_injected_text = text
-                        if verify_confirmation and target_hwnd:
-                            check_val = expected_token if expected_token is not None else text.strip()
-                            if cls._verify_new_text_injected(check_val, target_hwnd, before_buffer, timeout=0.6):
-                                return InjectionResult(
-                                    status=InjectionStatus.CONFIRMED_INSERTED,
-                                    chars_sent=len(text),
-                                    target_hwnd=target_hwnd
-                                )
-                        return InjectionResult(status=InjectionStatus.SENT_UNVERIFIED, chars_sent=len(text), target_hwnd=target_hwnd)
-                    except Exception as exc:
-                        if keys_dispatch_started:
-                            logger.warning("Direct edit dispatch could not be confirmed: %s", exc)
-                            return InjectionResult(
-                                status=InjectionStatus.SENT_UNVERIFIED,
-                                chars_sent=len(text), target_hwnd=target_hwnd,
-                            )
+            # 3. Stage text on clipboard with delayed-render read receipt when supported,
+            # falling back seamlessly to immediate clipboard write with lock retry.
+            cls._last_copy_seq = None
+            cls._last_write_seq = None
+            staged_with_lease = False
+            if (
+                preserve_clipboard
+                and cls._original_clipboard is not None
+                and cls._uses_native_clipboard()
+                and cls._safe_clipboard_copy_is_default()
+            ):
+                lease = clipboard_snapshot.stage_text_with_receipt(
+                    text,
+                    exclude_from_history=True,
+                    on_consumed=lambda seq, g=paste_gen, t=text, q=clipboard_quiet_sec: cls._on_clipboard_consumed(g, seq, t, q),
+                    on_ownership_lost=lambda g=paste_gen: cls._on_clipboard_ownership_lost(g),
+                )
+                if lease is not None:
+                    with cls._restore_lock:
+                        if cls._restore_generation == paste_gen:
+                            cls._active_clipboard_lease = lease
+                            staged_with_lease = True
+                    if staged_with_lease:
+                        cls._last_write_seq = lease.sequence
+                        cls._last_copy_seq = lease.sequence
+                    else:
+                        lease.suppress_receipts()
+                        lease.close(for_restore=True)
 
-                print("[Injector Warning] Clipboard copy failed. Falling back to direct SendInput Unicode typing...")
-                typed_ok = cls.inject_unicode_sendinput(text, target_hwnd)
-                if typed_ok:
-                    return InjectionResult(status=InjectionStatus.SENT_UNVERIFIED, chars_sent=len(text), target_hwnd=target_hwnd)
-                return InjectionResult(status=InjectionStatus.ERROR, error_message="Direct injection and clipboard copy failed.")
+            if not staged_with_lease:
+                if not cls._safe_clipboard_copy(text):
+                    # Attempt direct Win32 EM_REPLACESEL on child edit control (e.g. RichEditD2DPT / Edit)
+                    edit_ctrl = cls._find_edit_control(target_hwnd) if target_hwnd else None
+                    if edit_ctrl and edit_ctrl != target_hwnd:
+                        try:
+                            import ctypes
+                            keys_dispatch_started = True
+                            ctypes.windll.user32.SendMessageW(edit_ctrl, 0x00C2, 1, text)
+                            cls.last_injected_text = text
+                            if verify_confirmation and target_hwnd:
+                                check_val = expected_token if expected_token is not None else text.strip()
+                                if cls._verify_new_text_injected(check_val, target_hwnd, before_buffer, timeout=0.6):
+                                    return InjectionResult(
+                                        status=InjectionStatus.CONFIRMED_INSERTED,
+                                        chars_sent=len(text),
+                                        target_hwnd=target_hwnd
+                                    )
+                            return InjectionResult(status=InjectionStatus.SENT_UNVERIFIED, chars_sent=len(text), target_hwnd=target_hwnd)
+                        except Exception as exc:
+                            if keys_dispatch_started:
+                                logger.warning("Direct edit dispatch could not be confirmed: %s", exc)
+                                return InjectionResult(
+                                    status=InjectionStatus.SENT_UNVERIFIED,
+                                    chars_sent=len(text), target_hwnd=target_hwnd,
+                                )
+
+                    print("[Injector Warning] Clipboard copy failed. Falling back to direct SendInput Unicode typing...")
+                    typed_ok = cls.inject_unicode_sendinput(text, target_hwnd)
+                    if typed_ok:
+                        return InjectionResult(status=InjectionStatus.SENT_UNVERIFIED, chars_sent=len(text), target_hwnd=target_hwnd)
+                    return InjectionResult(status=InjectionStatus.ERROR, error_message="Direct injection and clipboard copy failed.")
+                # The native write reports its own sequence number; other platforms read it now.
+                cls._last_copy_seq = (cls._last_write_seq if cls._last_write_seq is not None
+                                      else cls._get_clipboard_sequence_number())
             time.sleep(0.015)
-            post_copy_seq = cls._get_clipboard_sequence_number()
-            cls._last_copy_seq = post_copy_seq
 
             # 4. Detect console/terminal requiring Shift+Insert instead of Ctrl+V
             is_terminal = False
@@ -747,16 +973,22 @@ class TextInjector:
                 ok, cur_fg_now, err_msg = cls._resolve_verified_foreground(target_hwnd)
                 if not ok:
                     cls.last_injected_text = text
-                    # Preserve original clipboard immediately so the newly focused application is not clobbered
-                    if preserve_clipboard and cls._original_clipboard is not None:
-                        cur_seq = cls._get_clipboard_sequence_number()
-                        cur_clip = cls._safe_clipboard_paste()
-                        if (cls._last_copy_seq is not None and cur_seq is not None and cur_seq != cls._last_copy_seq) or (cur_clip is not None and cur_clip != text and cur_clip.strip() != text.strip()):
-                            print(f"[Injector Security] Clipboard changed during focus loss ({cls._last_copy_seq} -> {cur_seq}). Skipping restore to protect user's newer copy.")
-                        else:
-                            cls._safe_clipboard_copy(cls._original_clipboard)
+                    # Put the user's clipboard back now so the newly focused app is not
+                    # handed the dictation; a newer user copy is never overwritten.
+                    if preserve_clipboard:
                         with cls._restore_lock:
-                            cls._original_clipboard = None
+                            saved, cls._original_clipboard = cls._original_clipboard, None
+                            lease, cls._active_clipboard_lease = cls._active_clipboard_lease, None
+                            if lease is not None:
+                                lease.suppress_receipts()
+                            seq_to_check = lease.sequence if lease is not None else cls._last_copy_seq
+                        if saved is not None:
+                            cls._restore_clipboard(saved, text, seq_to_check)
+                        if lease is not None:
+                            try:
+                                lease.close(for_restore=True)
+                            except Exception:
+                                pass
                     print(f"[Injector Security] {err_msg} Paste aborted; saved to recovery buffer.")
                     return InjectionResult(
                         status=InjectionStatus.FAILED_RECOVERY_AVAILABLE,
@@ -779,10 +1011,14 @@ class TextInjector:
                         ins_scan = win32api.MapVirtualKey(win32con.VK_INSERT, 0)
                     except Exception:
                         pass
+                    # Insert is an extended (navigation) key. Without the flag Windows
+                    # reads it as numpad Insert and, with Num Lock on, synthesizes a
+                    # Shift release, so terminals receive a bare Insert (ESC[2~).
+                    ext = win32con.KEYEVENTF_EXTENDEDKEY
                     win32api.keybd_event(win32con.VK_SHIFT, shift_scan, 0, extra)
-                    win32api.keybd_event(win32con.VK_INSERT, ins_scan, 0, extra)
+                    win32api.keybd_event(win32con.VK_INSERT, ins_scan, ext, extra)
                     time.sleep(key_dwell_sec)
-                    win32api.keybd_event(win32con.VK_INSERT, ins_scan, win32con.KEYEVENTF_KEYUP, extra)
+                    win32api.keybd_event(win32con.VK_INSERT, ins_scan, ext | win32con.KEYEVENTF_KEYUP, extra)
                     win32api.keybd_event(win32con.VK_SHIFT, shift_scan, win32con.KEYEVENTF_KEYUP, extra)
                 else:
                     v_scan = 0
@@ -866,36 +1102,72 @@ class TextInjector:
             return InjectionResult(status=InjectionStatus.ERROR, error_message=str(e))
 
         finally:
-            # 7. Safe clipboard restore: only restore if clipboard still holds our injected text
-            if preserve_clipboard and cls._original_clipboard is not None and cls._original_clipboard != text:
-                saved_to_restore = cls._original_clipboard
-                def restore_worker():
+            # 7. Put the user's clipboard back once the target has read the paste. The
+            # restore re-checks, with the clipboard open, that it still holds this
+            # dictation, so a newer user copy is never overwritten.
+            lease_to_close: Optional[Any] = None
+            with cls._restore_lock:
+                if cls._paste_in_flight_gen == paste_gen:
+                    cls._paste_in_flight_gen = None
+                if preserve_clipboard and cls._original_clipboard is not None and cls._restore_generation == paste_gen:
+                    if cls._last_copy_seq is None:
+                        cls._original_clipboard = None  # the dictation was never staged
+                        lease_to_close, cls._active_clipboard_lease = cls._active_clipboard_lease, None
+                    else:
+                        delay = (
+                            clipboard_quiet_sec
+                            if cls._consumed_in_gen == paste_gen
+                            else clipboard_hold_sec
+                        )
+                        cls._schedule_clipboard_restore_locked(text, cls._last_copy_seq, delay)
+            if lease_to_close is not None:
+                try:
+                    lease_to_close.suppress_receipts()
+                    lease_to_close.close(for_restore=True)
+                except Exception:
+                    pass
+
+    @classmethod
+    def _schedule_clipboard_restore_locked(cls, text: str, expected_seq: int, delay_sec: float) -> None:
+        timer: Optional[threading.Timer] = None
+
+        def restore_worker():
+            with cls._restore_lock:
+                if cls._restore_timer is not timer:
+                    return  # superseded by a newer paste, which now owns the snapshot
+                cls._restore_timer = None
+                saved, cls._original_clipboard = cls._original_clipboard, None
+                lease, cls._active_clipboard_lease = cls._active_clipboard_lease, None
+                if lease is not None:
+                    lease.suppress_receipts()
+                seq_to_check = lease.sequence if lease is not None else expected_seq
+            if saved is None:
+                if lease is not None:
                     try:
-                        # 1. Content matching check: only restore if clipboard still holds our injected text
-                        current = cls._safe_clipboard_paste()
-                        if not current or (current != text and current.strip() != text.strip()):
-                            return
+                        lease.close(for_restore=True)
+                    except Exception:
+                        pass
+                return
+            try:
+                cls._restore_clipboard(saved, text, seq_to_check)
+            except Exception as exc:
+                print(f"[Injector Notice] Clipboard restore skipped: {exc}")
+            finally:
+                if lease is not None:
+                    try:
+                        lease.close(for_restore=True)
+                    except Exception:
+                        pass
 
-                        # 2. Check atomic Win32 clipboard sequence counter:
-                        # If sequence moved since FlowPilot's last write, user made a newer copy event
-                        cur_seq = cls._get_clipboard_sequence_number()
-                        if cls._last_copy_seq is not None and cur_seq is not None and cur_seq != cls._last_copy_seq:
-                            print(f"[Injector Security] Clipboard sequence changed ({cls._last_copy_seq} -> {cur_seq}). Skipping restore to protect user's newer copy.")
-                            return
+        timer = threading.Timer(delay_sec, restore_worker)
+        timer.daemon = True
+        cls._restore_timer = timer
+        timer.start()
 
-                        cls._safe_clipboard_copy(saved_to_restore)
-                        cls._last_copy_seq = cls._get_clipboard_sequence_number()
-                    except Exception as e:
-                        print(f"[Injector Notice] Clipboard restore skipped: {e}")
-                    finally:
-                        with cls._restore_lock:
-                            cls._original_clipboard = None
-                            cls._restore_timer = None
-
-                with cls._restore_lock:
-                    cls._restore_timer = threading.Timer(clipboard_hold_sec, restore_worker)
-                    cls._restore_timer.daemon = True
-                    cls._restore_timer.start()
+    @classmethod
+    def _schedule_clipboard_restore(cls, text: str, expected_seq: int, delay_sec: float) -> None:
+        with cls._restore_lock:
+            cls._schedule_clipboard_restore_locked(text, expected_seq, delay_sec)
 
     @classmethod
     def inject_last(cls, target_hwnd: Optional[int] = None) -> InjectionResult:
@@ -975,7 +1247,7 @@ class TextInjector:
         return cls.inject_with_status(text, target_hwnd, preserve_clipboard=preserve_clipboard)
 
     @classmethod
-    def inject_unicode_sendinput(cls, text: str, target_hwnd: Optional[int] = None) -> bool:
+    def inject_unicode_sendinput(cls, text: str, target_hwnd: Optional[int] = None, use_virtual_keys: bool = False) -> bool:
         """
         Direct-typing fallback via Windows SendInput with KEYEVENTF_UNICODE.
         Bypasses the system clipboard entirely and types characters directly into the target control.
@@ -1046,35 +1318,19 @@ class TextInjector:
                 _anonymous_ = ('_input',)
                 _fields_ = [('type', wintypes.DWORD), ('_input', _INPUT)]
 
-            KEYEVENTF_KEYUP = 0x0002
-            KEYEVENTF_UNICODE = 0x0004
-            VK_RETURN = 0x0D
-
+            if use_virtual_keys and not cls._wait_for_physical_modifiers_release(timeout_sec=0.25):
+                # A held Ctrl/Alt would turn typed letters into shortcuts (Ctrl+C
+                # interrupts a shell). Unicode input is unaffected by modifiers.
+                use_virtual_keys = False
+            plan = build_typing_events(text, use_virtual_keys=use_virtual_keys)
             inputs = []
-            for ch in text:
-                if ch == '\r':
-                    continue
-                if ch == '\n':
-                    inp_down = INPUT(type=1)
-                    inp_down.ki.wVk = VK_RETURN
-                    inp_up = INPUT(type=1)
-                    inp_up.ki.wVk = VK_RETURN
-                    inp_up.ki.dwFlags = KEYEVENTF_KEYUP
-                    inputs.extend([inp_down, inp_up])
-                else:
-                    # KEYBDINPUT.wScan is a UTF-16 code unit. Astral Unicode
-                    # characters need a surrogate pair, not a truncated code point.
-                    encoded = ch.encode("utf-16-le")
-                    code_units = [int.from_bytes(encoded[i:i + 2], "little")
-                                  for i in range(0, len(encoded), 2)]
-                    for code in code_units:
-                        inp_down = INPUT(type=1)
-                        inp_down.ki.wScan = code
-                        inp_down.ki.dwFlags = KEYEVENTF_UNICODE
-                        inp_up = INPUT(type=1)
-                        inp_up.ki.wScan = code
-                        inp_up.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
-                        inputs.extend([inp_down, inp_up])
+            for vk, scan, flags in plan:
+                inp = INPUT(type=1)
+                inp.ki.wVk = vk
+                inp.ki.wScan = scan if flags & KEYEVENTF_UNICODE_FLAG else (user32.MapVirtualKeyW(vk, 0) if vk else 0)
+                inp.ki.dwFlags = flags
+                inp.ki.dwExtraInfo = cls.FLOWPILOT_SYNTHETIC_EXTRA_INFO
+                inputs.append(inp)
 
             if not inputs:
                 return True
@@ -1088,7 +1344,8 @@ class TextInjector:
                 return False
             sent = user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
             cls.last_injected_text = text
-            print(f"[Injector] Successfully sent {sent // 2} Unicode keystrokes directly to target window.")
+            mode = "virtual-key" if use_virtual_keys else "Unicode"
+            print(f"[Injector] Successfully typed {len(text)} characters ({mode} input) directly to target window.")
             return sent == len(inputs)
         except Exception as e:
             print(f"[Injector Error] SendInput Unicode typing failed: {e}")

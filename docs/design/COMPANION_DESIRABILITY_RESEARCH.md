@@ -2,7 +2,7 @@
 
 Research date: 2026-10-18. Status: proposed product direction, awaiting approval; no application implementation in this research pass.
 
-This extends the [visual research brief](COMPANION_VISUAL_RESEARCH.md). It does not replace Gemini's shared renderer, Signal, or Pilot work. Repository observations refer to the local, uncommitted worktree inspected on this date, not a verified GitHub release.
+This extends the [visual research brief](COMPANION_VISUAL_RESEARCH.md). It does not replace the shared renderer, Signal, or Pilot work already in progress. Repository observations refer to the local, uncommitted worktree inspected on this date, not a verified GitHub release.
 
 ## 1. Decision in plain English
 
@@ -145,11 +145,11 @@ A creator needs more than combinations: Undo, reset, accessible labeled controls
 
 ### Reuse before adding systems
 
-The local code already has Companion Studio, emoji/image/sprite imports, `.flowpack` sharing, a 16×16 three-frame pixel editor, a companion store, and Gemini's in-progress shared renderer. This is not a greenfield creator. Reuse these surfaces after their contracts are verified.
+The local code already has Companion Studio, emoji/image/sprite imports, `.flowpack` sharing, a 16×16 three-frame pixel editor, a companion store, and an in-progress shared renderer. This is not a greenfield creator. Reuse these surfaces after their contracts are verified.
 
 | Existing area | Observed condition | Proposed change in a later implementation |
 | --- | --- | --- |
-| `ui/companion_renderer.py`, HUD and preview | Shared renderer exists in the worktree | Agree on the finalized API with Gemini; do not introduce another rendering path |
+| `ui/companion_renderer.py`, HUD and preview | Shared renderer exists in the worktree | Agree on the finalized API first; do not introduce another rendering path |
 | `ui/pixel_creator.py` | Saves under `Path.home()/.flowpilot`, writes assets directly, and immediately changes the active selection | Use the configured asset manager and separate library save from Apply |
 | `engine/companion_assets.py` | Source bounds include 512×512, 1 MiB per PNG, and 12 frames in sprite creation | Validate all entry paths; keep bounded recipes and assets, not unlimited generated animation |
 | `.flowpack` import/export | Current code limits archive size and checks member names; extracts before all content checks; export removes a top-level directory field | Add decompressed-size/member-count caps and strict schema/export allowlists before promoting community sharing |
@@ -189,7 +189,7 @@ Our differentiation should be original characters, useful behavior, local owners
 
 Record provenance for every shipped asset: creator, source revision, license, modifications, and distribution notices. Code and artwork can have different permissions; VPet's repository explicitly distinguishes its code license from animation terms. Do not infer art reuse rights from a repository's headline license. [VPet licensing documentation](https://github.com/LorisYounger/VPet/blob/main/README_en.md?plain=1).
 
-For original work, retain editable source files, a pose sheet, anchor positions, palette rules, frame timing, and written usage rights from any commissioned artist. For the existing cat, complete the exact upstream attribution/package-notice work already assigned to Gemini. Competitor screenshots and characters are research references, not assets to redistribute.
+For original work, retain editable source files, a pose sheet, anchor positions, palette rules, frame timing, and written usage rights from any commissioned artist. For the existing cat, complete the exact upstream attribution/package-notice work already under way. Competitor screenshots and characters are research references, not assets to redistribute.
 
 Do not grow a content treadmill before knowing whether people keep the first character. Each accessory must work across poses, scales, motion settings, and dark/light backgrounds. Track production and QA time per pack; combinatorial choice is not free content.
 
@@ -248,7 +248,7 @@ Effort ranges are planning estimates for one engineer with an available artist, 
 
 Tomorrow's smallest deliverable is a concept/adoption test, not a new creator framework. Do not advertise a completed companion product until authored art, integration, and validation have all happened.
 
-Gemini retains the renderer, HUD/preview integration, Signal/Pilot realization, and attribution work already underway. A later creator implementation can own recipe validation and guided Studio flow, with shared files edited only after a handoff. Package hardening and data-lifecycle corrections should be separate reviewable changes. Do not overwrite concurrent work, commit, push, or republish without instruction.
+The renderer, HUD/preview integration, Signal/Pilot realization, and attribution work already under way stay where they are. A later creator implementation can own recipe validation and guided Studio flow, with shared files edited only after a handoff. Package hardening and data-lifecycle corrections should be separate reviewable changes. Do not overwrite concurrent work, commit, push, or republish without instruction.
 
 ## 12. Longer-term vision and explicit exclusions
 
@@ -266,7 +266,7 @@ Method: public primary product documentation/store pages, a primary market-resea
 
 ## 13. Parallel delivery addendum: core fixes and companion polish
 
-Date: 2026-10-21. Status: proposed work allocation, not launched workers or approved artwork. This addendum updates delivery mechanics without representing the older research snapshots as current implementation facts.
+Date: 2026-10-21. Status: proposed plan, not approved artwork. This addendum updates delivery mechanics without representing the older research snapshots as current implementation facts.
 
 ### Current assessment and smallest useful slice
 
@@ -280,41 +280,20 @@ The narrow deliverable is one original anime-inspired companion concept, approve
 
 Required presentation states: idle, listening, processing, verified completion, sent-unverified and recoverable failure. Treat the last two honestly even if they share a neutral pose with distinct symbols. Give the character a small signature action such as adjusting a scarf or handling a message parcel. No constant jumping, cursor interference, false progress, mandatory sounds or imitation franchise assets.
 
-### Worker ownership
-
-| Worker | Owns | Does not own |
-| --- | --- | --- |
-| Gemini A: core reliability | The bounded PR 1 core reliability plan: language registration, model lifecycle, truthful transforms and their callers/tests | Companion renderer, sprites or appearance changes |
-| Gemini B: companion prototype | Original concept assets, isolated deterministic preview, companion-specific tests; renderer/HUD integration only after an agreed review | STT, orchestrator, text injector, live microphone, hotkeys, release manifests |
-| Codex: review and integration | Inspect diffs, challenge tests, review visual evidence, run independent checks when available, coordinate shared-file ownership and the combined gate | Unreviewed automatic merges, publishing or claiming success from a worker's summary |
-
-Initially use two implementation workers, not many competing model/build processes on this approximately 16 GB machine. A temporary read-only QA subagent can review a bounded patch; it must not quietly become another writer of shared files. Do not assume a Codex subagent is a Gemini CLI process: these are different execution mechanisms and must be identified correctly.
-
-### Isolation means more than different terminal windows
-
-- Give each worker its own branch and Git worktree at a recorded baseline. Git worktrees separate working files/indexes while sharing repository data; they are not a security boundary. [Git worktree documentation](https://git-scm.com/docs/git-worktree)
-- Worktrees begin from committed source, not the current dirty tree. Do not stash, reset, commit or copy all of Gemini A's unfinished edits just to initialize Gemini B. Deliberately supply the current directive files and only approved dependencies to each worker.
-- Give workers separate virtual environments or controlled dependency environments, config paths, output/temp directories and test ports. Use existing `FLOWPILOT_CONFIG_DIR` / `FLOWPILOT_CONFIG_FILE` controls and unique test mutex names where supported. Inspect hard-coded home-directory writes before claiming complete profile isolation. Do not repurpose HOME or alter the user's live profile.
-- Share large model weights read-only only if the loader supports explicit provisioned paths; do not duplicate or auto-download models for visual work. Animation previews receive synthetic state/audio-level values, not microphone access or transcript content.
-- OS clipboard, foreground window, audio hardware, system hotkeys and common resources are not isolated by a Git branch or unique mutex. Schedule one exclusive physical-desktop test owner. Other workers use mocked hardware and offscreen Qt rendering. Never launch several microphone-owning desktop instances simply because mutex names differ.
-- If stronger execution containment is required, use a separately configured VM/test account and restricted file/network access. Do not assume a VM reproduces host focus, audio or DPI behavior; those still need scheduled host validation.
-- Keep existing tool approval/sandbox restrictions. No unattended privilege escalation, global installs, certificate changes, destructive cleanup or permission-bypass flags. A preview worker needs no such permissions.
-- Gemini sessions may not inherit Codex's installed skills. Provide explicit task contracts and accessible instruction files; never assume saying "use all skills" automatically transfers engineering safeguards.
-
 ### Test-first and visual review sequence
 
 1. Freeze the task's scope, owned files, baseline and observable acceptance criteria. A new file outside that ownership requires coordination, not opportunistic refactoring.
 2. For behavioral changes, add a test that exercises the real production path and fails for the intended reason. Mock hardware/clock boundaries, not the method being repaired. For art, define a pose/contact sheet and visual acceptance checks before coding; a unit test cannot establish that a character is attractive.
-3. Build the smallest implementation in its isolated worktree. For the companion, use the existing native renderer with injectable elapsed time, state, audio envelope and scale. Prototype code remains real code; successful review permits integration, not an unrelated rewrite in the main checkout.
+3. Build the smallest implementation on its own branch. For the companion, use the existing native renderer with injectable elapsed time, state, audio envelope and scale. Prototype code remains real code; successful review permits integration, not an unrelated rewrite in the main checkout.
 4. Generate images at fixed times for all six states, dark/light backgrounds, and 100%, 125%, 150% and 200% DPI. Assert visible/nontransparent character content, bounds, state cues, reduced-motion stability and deterministic output under fixed inputs. A non-null pixmap alone is not proof that the character is visible.
 5. Compare HUD and Studio presentation under equivalent inputs. Remove frame-count-dependent decorative motion and test differing repaint schedules at the same elapsed time. Use monotonic timing such as the existing [QElapsedTimer](https://doc.qt.io/qtforpython-6/PySide6/QtCore/QElapsedTimer.html); retain crisp device-pixel placement and bounded caches.
 6. Record a short animation demonstration and inspect transitions at actual size. Tests must cover unverified results not celebrating, preview-only simulated audio, reduced motion, hidden-preview timer behavior, appearance lock, click/drag separation and existing custom-companion compatibility. Repeated confirmation repaints must not endlessly restart celebration.
 7. Measure companion-off, Signal and the candidate on the same host: idle/active CPU, incremental memory, paint-time distribution and impact on dictation latency. Do not quote the old sub-0.2 ms/sub-5 MB design targets as achieved without measurements. Stop needless hidden/static repaints.
-8. Worker submits a bounded patch and evidence: base revision, files changed, commands/exit codes, passed/skipped/failed counts, screenshots/demo, provenance, measurements and limitations. Codex inspects and reruns critical checks; no worker may weaken tests merely to obtain a green report.
+8. Each change comes with evidence: base revision, files changed, commands/exit codes, passed/skipped/failed counts, screenshots/demo, provenance, measurements and limitations. A reviewer reruns the critical checks; tests are never weakened merely to obtain a green report.
 9. Integrate one reviewed change set at a time with the required authorization, then rerun affected tests and the current complete gate against the combined source. Individually green branches can still conflict. Package only a settled, reviewed candidate; do not publish automatically.
 
 ### Immediate next action
 
-Let Gemini A finish its current bounded PR 1. Prepare Gemini B's concept/preview task in a separate worktree once its execution is requested, leaving core files untouched. Review the silhouette and state sheet before spending time on accessory combinations. Start with offline, hardware-free visual tests; reserve the real desktop for scheduled integration checks.
+Finish the current bounded core-reliability change first. Then prepare the companion concept/preview on its own branch, leaving core files untouched. Review the silhouette and state sheet before spending time on accessory combinations. Start with offline, hardware-free visual tests; reserve the real desktop for scheduled integration checks.
 
-This addendum is a planning deliverable guided by product discovery, engineering review, spec-driven planning and the iterative test loop. No worker/terminal/VM was launched, no worktree was created, no artwork was generated and no app code was changed for it. Concurrent core changes were observed but not certified.
+This addendum is a plan; no artwork was generated and no app code was changed for it.

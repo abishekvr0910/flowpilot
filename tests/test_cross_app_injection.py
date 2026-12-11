@@ -12,6 +12,7 @@ import os
 import time
 import tempfile
 import subprocess
+import psutil
 from pathlib import Path
 from unittest.mock import patch
 
@@ -86,6 +87,32 @@ def test_cross_app_safe_abort_when_focus_lost():
 
     print("  -> Cross-app safe abort and focus loss recovery verified successfully.")
 
+def _owns_console(hwnd, process, tag):
+    if not hwnd or not process or process.poll() is not None or not tag:
+        return False
+    try:
+        if (not win32gui.IsWindow(hwnd) or win32gui.GetClassName(hwnd) != "ConsoleWindowClass"
+                or tag not in win32gui.GetWindowText(hwnd)):
+            return False
+        owner = win32process.GetWindowThreadProcessId(hwnd)[1]
+        return (owner == process.pid or any(child.pid == owner and child.name().lower() == "cmd.exe"
+                                            for child in psutil.Process(process.pid).children()))
+    except Exception:
+        return False
+
+
+def _cleanup_console_fixture(hwnd, process, tag):
+    if process is None:
+        return
+    try:
+        if _owns_console(hwnd, process, tag):
+            win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=3)
+
+
 def test_cross_app_injection():
     if not is_interactive_desktop():
         print("[RESULT] SKIPPED: Physical cross-application insertion requires an interactive Windows desktop.")
@@ -98,6 +125,8 @@ def test_cross_app_injection():
     np_hwnd = 0
     np_fixture = None
     cmd_proc = None
+    cmd_hwnd = 0
+    unique_console_tag = ""
     cmd_verify_file = None
     interactive = is_interactive_desktop()
     print(f"Interactive desktop session: {interactive}")
@@ -138,38 +167,20 @@ def test_cross_app_injection():
         # 3. Spawn isolated Console instance (cmd.exe) with unique process and title identity
         print("\n[Step 3] Spawning isolated Command Prompt...")
         unique_console_tag = f"FlowPilot_Test_Console_{os.getpid()}_{time.time_ns()}"
-        creation_flags = subprocess.CREATE_NEW_CONSOLE if hasattr(subprocess, "CREATE_NEW_CONSOLE") else 0
-        cmd_proc = None
-        # Try conhost.exe first so Windows 11 does not delegate to Windows Terminal tabs
-        try:
-            cmd_proc = subprocess.Popen(
-                ["cmd.exe", "/c", "start", "cmd.exe", "/k", f"title {unique_console_tag} && echo {unique_console_tag}"],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-        except (FileNotFoundError, OSError):
-            cmd_proc = subprocess.Popen(
-                ["cmd.exe", "/k", f"title {unique_console_tag} && echo {unique_console_tag}"],
-                creationflags=creation_flags,
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-        cmd_hwnd = 0
+        system = Path(win32api.GetSystemDirectory())
+        cmd_proc = subprocess.Popen(
+            [str(system / "conhost.exe"), str(system / "cmd.exe"), "/d", "/k", "title " + unique_console_tag],
+        )
         for _ in range(40):
-            time.sleep(0.15)
             def find_cmd(hwnd, _):
                 nonlocal cmd_hwnd
-                if win32gui.IsWindow(hwnd) and win32gui.IsWindowVisible(hwnd):
-                    title = win32gui.GetWindowText(hwnd)
-                    cls = win32gui.GetClassName(hwnd)
-                    if unique_console_tag in title:
-                        cmd_hwnd = hwnd
-                        return False
-                    if cls == "CASCADIA_HOSTING_WINDOW_CLASS" and unique_console_tag in title:
-                        cmd_hwnd = hwnd
-                        return False
+                if _owns_console(hwnd, cmd_proc, unique_console_tag):
+                    cmd_hwnd = hwnd
                 return True
             win32gui.EnumWindows(find_cmd, None)
-            if cmd_hwnd:
+            if cmd_hwnd or cmd_proc.poll() is not None:
                 break
+            time.sleep(0.15)
         print(f"Console HWND: {cmd_hwnd}")
         if cmd_hwnd == 0:
             if not is_interactive_desktop():
@@ -183,7 +194,7 @@ def test_cross_app_injection():
         # Verify window ownership and identity before typing to prevent misdirected keystrokes
         assert win32gui.IsWindow(cmd_hwnd), f"Console HWND {cmd_hwnd} is not a valid window"
         cmd_title = win32gui.GetWindowText(cmd_hwnd)
-        assert unique_console_tag in cmd_title or "cmd" in cmd_title.lower(), (
+        assert _owns_console(cmd_hwnd, cmd_proc, unique_console_tag), (
             f"Console window ownership mismatch: expected tag '{unique_console_tag}' in '{cmd_title}'"
         )
         _, cmd_win_pid = win32process.GetWindowThreadProcessId(cmd_hwnd)
@@ -213,34 +224,47 @@ def test_cross_app_injection():
             f"Console paste was not dispatched safely: {res_cmd.status}, {res_cmd.error_message}"
         )
         assert not cmd_verify_file.exists(), "Dictation unexpectedly executed a terminal command without confirmation"
+        time.sleep(0.15)
         focus_ok, _, focus_error = TextInjector._resolve_verified_foreground(cmd_hwnd)
-        assert focus_ok and win32gui.IsWindow(cmd_hwnd), (
+        assert focus_ok and _owns_console(cmd_hwnd, cmd_proc, unique_console_tag), (
             f"Test console lost focus before explicit Enter: {focus_error}"
         )
-        time.sleep(0.15)
         win32api.keybd_event(win32con.VK_RETURN, 0, 0, 0)
         win32api.keybd_event(win32con.VK_RETURN, 0, win32con.KEYEVENTF_KEYUP, 0)
 
         # Verify pasted text by executing it only after the test's explicit Enter.
         executed = False
-        for i in range(40):
+        for _ in range(40):
             time.sleep(0.1)
             if cmd_verify_file.exists():
                 txt = cmd_verify_file.read_text(encoding="utf-8", errors="replace")
                 if "FlowPilot_Console_Confirmed" in txt:
                     executed = True
                     break
-            if i in (10, 20):
-                try:
-                    win32api.keybd_event(win32con.VK_RETURN, 0, 0, 0)
-                    win32api.keybd_event(win32con.VK_RETURN, 0, win32con.KEYEVENTF_KEYUP, 0)
-                except Exception:
-                    pass
         assert executed, (
             f"Console delivery unconfirmed: keystrokes were not executed by cmd.exe! "
             f"Status: {res_cmd.status}, error: {res_cmd.error_message}"
         )
         print("  -> Console document execution: CONFIRMED (output token physically verified)")
+
+        # Simulate a real foreground change after clipboard staging, before Ctrl+V.
+        assert focus_notepad_document(np_hwnd)
+        original_document = TextInjector.read_window_buffer(np_hwnd)
+        assert original_document is not None
+        marker = f"FlowPilot focus recovery {time.time_ns()}"
+        copy = TextInjector._safe_clipboard_copy
+        def switch_after_copy(value):
+            copied = copy(value)
+            if copied and value == marker:
+                assert _owns_console(cmd_hwnd, cmd_proc, unique_console_tag)
+                assert TextInjector._safe_set_foreground(cmd_hwnd)
+            return copied
+        with patch.object(TextInjector, "_safe_clipboard_copy", side_effect=switch_after_copy):
+            stopped = TextInjector.inject_with_status(marker, target_hwnd=np_hwnd)
+        assert stopped.status == InjectionStatus.FAILED_RECOVERY_AVAILABLE and stopped.recovery_available
+        assert TextInjector.last_injected_text == marker and win32gui.GetForegroundWindow() == cmd_hwnd
+        assert TextInjector.read_window_buffer(np_hwnd) == original_document
+        print("  -> Switched to the owned console before paste: dispatch stopped and text retained.")
 
         # 4b. Simulated Rich Text / Code Editor Surface (PySide6 QTextEdit)
         print("\n[Step 4b] Testing Simulated Rich Text / Code Editor Surface (PySide6 QTextEdit)...")
@@ -312,16 +336,11 @@ def test_cross_app_injection():
             except Exception:
                 pass
         cleanup_test_fixture(np_fixture, np_hwnd, np_proc)
-        if cmd_hwnd and win32gui.IsWindow(cmd_hwnd):
-            try:
-                win32gui.PostMessage(cmd_hwnd, win32con.WM_CLOSE, 0, 0)
-            except Exception:
-                pass
-        if cmd_proc:
-            try:
-                cmd_proc.kill()
-            except Exception:
-                pass
+        _cleanup_console_fixture(
+            cmd_hwnd,
+            cmd_proc,
+            unique_console_tag,
+        )
 
 if __name__ == "__main__":
     test_cross_app_safe_abort_when_focus_lost()

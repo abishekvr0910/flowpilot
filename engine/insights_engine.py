@@ -15,7 +15,18 @@ from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
-INSIGHTS_FILE = Path.home() / ".flowpilot" / "insights.json"
+from engine.config import get_config_dir
+
+_INITIAL_INSIGHTS_FILE = get_config_dir() / "insights.json"
+INSIGHTS_FILE = _INITIAL_INSIGHTS_FILE
+
+
+def _resolve_insights_path(storage_path: Optional[Path] = None) -> Path:
+    if storage_path is not None:
+        return Path(storage_path)
+    if INSIGHTS_FILE != _INITIAL_INSIGHTS_FILE:
+        return Path(INSIGHTS_FILE)
+    return get_config_dir() / "insights.json"
 
 DEFAULT_INSIGHTS: Dict[str, Any] = {
     "total_words": 0,
@@ -36,7 +47,8 @@ DEFAULT_INSIGHTS: Dict[str, Any] = {
 
 class InsightsEngine:
     def __init__(self, storage_path: Optional[Path] = None):
-        self._path = storage_path or INSIGHTS_FILE
+        self._explicit_storage = storage_path is not None
+        self._path = _resolve_insights_path(storage_path)
         self._lock = threading.RLock()
         self._data: Dict[str, Any] = self._load()
 
@@ -201,8 +213,11 @@ _INSIGHTS_LOCK = threading.Lock()
 
 def get_insights_engine() -> InsightsEngine:
     global _GLOBAL_INSIGHTS_ENGINE
-    if _GLOBAL_INSIGHTS_ENGINE is None:
-        with _INSIGHTS_LOCK:
-            if _GLOBAL_INSIGHTS_ENGINE is None:
-                _GLOBAL_INSIGHTS_ENGINE = InsightsEngine()
+    target = _resolve_insights_path()
+    with _INSIGHTS_LOCK:
+        if _GLOBAL_INSIGHTS_ENGINE is None or (
+            not getattr(_GLOBAL_INSIGHTS_ENGINE, "_explicit_storage", False)
+            and _GLOBAL_INSIGHTS_ENGINE._path != target
+        ):
+            _GLOBAL_INSIGHTS_ENGINE = InsightsEngine()
     return _GLOBAL_INSIGHTS_ENGINE

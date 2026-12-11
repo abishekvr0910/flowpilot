@@ -3,7 +3,7 @@
 import sys
 import os
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, copy_metadata
 
 block_cipher = None
 
@@ -22,6 +22,8 @@ added_files = [
     ('ui/styles.css', 'ui'),
     ('assets', 'assets'),
     ('assets', 'faster_whisper/assets'),
+    # Data-only theme packs: discovered from sys._MEIPASS/themes in a frozen build.
+    ('themes', 'themes'),
 ]
 # Default GA distribution bundles only faster-whisper-base (141 MB) to keep installer size <= 300 MB.
 # Additional models (e.g. small, medium, indicconformer-ta) are downloaded on-demand by the user via Settings.
@@ -29,13 +31,22 @@ if os.path.isdir('models/faster-whisper-base'):
     added_files.append(('models/faster-whisper-base', 'models/faster-whisper-base'))
 added_files += collect_data_files('faster_whisper')
 added_files += collect_data_files('onnxruntime')
+# Parakeet English runs on transcribe.cpp (MIT): its DLLs and contract stay in
+# transcribe_cpp_native/_native, where engine.parakeet_engine points the binding.
+added_files += collect_data_files('transcribe_cpp_native')
+added_files += copy_metadata('transcribe-cpp') + copy_metadata('transcribe-cpp-native')
 
 added_binaries = []
 added_binaries += collect_dynamic_libs('onnxruntime')
 added_binaries += collect_dynamic_libs('ctranslate2')
+added_binaries += collect_dynamic_libs('transcribe_cpp_native')
 
 hidden_imports = [
     'faster_whisper',
+    'transcribe_cpp',
+    'transcribe_cpp_native',
+    'transcribe_cpp_native._contract',
+    'engine.parakeet_engine',
     'onnxruntime',
     'onnxruntime.capi._pybind_state',
     'sounddevice',
@@ -89,6 +100,7 @@ hidden_imports = [
     'engine.personalization',
     'engine.language_registry',
     'engine.selection_rewriter',
+    'engine.user_transforms',
     'engine.update_checker',
     'ui.companion_studio',
     'ui.companion_visibility_controller',
@@ -145,8 +157,17 @@ unused_qt_files = {
     'qt6virtualkeyboard.dll', 'qtvirtualkeyboardplugin.dll',
     'qt6pdf.dll', 'qpdf.dll',
 }
+# The NVIDIA CUDA runtime wheels (about 2 GB, site-packages\nvidia) are never bundled. GPU
+# accuracy mode loads them from a system CUDA install or from .flowpilot\cuda-runtime in the
+# user folder. ctranslate2's own small cudnn64_9.dll loader stays in the bundle as before.
+def _from_nvidia_wheels(entry):
+    parts = [part.lower() for part in Path(str(entry[1])).parts]
+    return 'nvidia' in parts and 'site-packages' in parts
+
+
 a.binaries = [entry for entry in a.binaries
-              if Path(entry[0]).name.lower() not in unused_qt_files]
+              if Path(entry[0]).name.lower() not in unused_qt_files
+              and not _from_nvidia_wheels(entry)]
 a.datas = [entry for entry in a.datas
            if Path(entry[0]).name.lower() not in unused_qt_files]
 

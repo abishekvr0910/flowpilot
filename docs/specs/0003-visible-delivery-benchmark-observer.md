@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-24
 **Status:** In Progress (P2)
-**Audience:** FlowPilot maintainers, Codex, Gemini
+**Audience:** FlowPilot maintainers
 **Baseline:** commit `6555e3dc9cd507b5fbc31d71f3d0be95d1c4078a` (v3.1.0-RC3)
 **Scope Item:** Feature 29 (Competitive Evaluation & Runtime Visible Delivery Observation)
 

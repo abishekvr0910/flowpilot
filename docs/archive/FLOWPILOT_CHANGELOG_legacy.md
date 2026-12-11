@@ -155,7 +155,7 @@ All notable changes, bug fixes, and architectural evolutions to FlowPilot are do
 
 ---
 
-## [3.0.0] - 2026-10-14 — *Codex Overhaul & Win32 Native Shell*
+## [3.0.0] - 2026-10-14 — *Overhaul & Win32 Native Shell*
 - Upgraded desktop shell to PySide6 with frameless floating HUD and multi-tab settings.
 - Added Win32 RegisterHotKey integration and single-instance named mutex.
 

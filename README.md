@@ -19,20 +19,24 @@ macOS is Apple's desktop operating system; it is separate from iOS/iPadOS.
 
 ## Current status
 
-As checked on November 14, 2026, the latest published Windows download is [v3.1.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.1.3). Its installer and ZIP are unsigned. Source is version **3.2.2** and includes later changes; local build records for 3.2.x do not establish a published release. See the [artifact manifest](docs/release/RELEASE_ARTIFACT_MANIFEST.md) for the distinction and checksums.
+The latest Windows download is [v3.2.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.3). The installer and ZIP are **unsigned**, so Windows may warn you before running them; compare the SHA-256 checksum on the release page first. See the [artifact manifest](docs/release/RELEASE_ARTIFACT_MANIFEST.md) for checksums.
+
+**Dictating in English?** Choose the `parakeet-en` model in Settings after installing (a one-time 731 MB download). In tests on a laptop with an NVIDIA GPU it was faster and more accurate than the default Whisper base model; CPU-only speed has not been measured.
 
 FlowPilot has working dictation, formatting, recovery, model setup, and desktop tools. Broad editor compatibility, speech quality across speakers, and release readiness require continued measurement. The [scope](docs/scope/index.md) and [project status](docs/STATUS.md) track these limits.
 
 ## What it does
 
 - Transcribes locally using faster-whisper. Current source detects CUDA when available and falls back to CPU INT8; downloaded releases may use different device defaults.
+- Optional English model `parakeet-en` (NVIDIA Parakeet Unified EN through transcribe.cpp, on any GPU via Vulkan or on the CPU) transcribes while you speak. It is a 731 MB download in Settings; Whisper still handles other languages.
+- Optional accuracy mode (Whisper large-v3-turbo) on an NVIDIA GPU.
 - Offers optional local Tamil specialist recognition and explicit model downloads in Settings. Model downloads require a network connection during setup; dictation does not download models.
 - Cleans text with deterministic formatting and FactGuard checks for critical facts. Recognition and formatting can still make mistakes.
 - Inserts at the active cursor with focus checks. Results distinguish confirmed text, sent but unverified input, and failed delivery with recovery.
 - Provides transform previews and Copy Output. External selection rewrite and undo are disabled pending document revision and selection verification. Scratchpad edits use separate transactions.
 - Includes optional local history, dictionary, snippets, meeting notes, companions, and a separately started loopback API.
 
-Dictation history is off for new profiles. Existing profiles retain their preferences. The microphone may remain open to maintain an adaptive audio buffer of approximately 0.35 to 0.85 seconds. See [privacy and data lifecycles](PRIVACY.md).
+Dictation history is off for new profiles. Existing profiles retain their preferences. The microphone may remain open to maintain an adaptive audio buffer of approximately 0.35 to 0.85 seconds, and standby streams release automatically after 60 seconds idle by default. See [privacy and data lifecycles](PRIVACY.md).
 
 ## Install or run
 
@@ -101,7 +105,7 @@ npm test
 
 The runner prints its suite count and separates passes, skips, and failures. Release verification adds `--require-all` and requires an interactive Windows desktop, microphone, local models, and a freshly built matching executable. Headless checks and an older binary do not verify a new release.
 
-See [known issues](docs/testing/flowpilot_known_issues.md), the [benchmark protocol](docs/testing/FLOWPILOT_BENCHMARK_PROTOCOL.md), and [trust and evidence](TRUST.md). No paired benchmark in this cleanup establishes superiority over Handy or Wispr Flow.
+See [known issues](docs/testing/flowpilot_known_issues.md), the [benchmark protocol](docs/testing/FLOWPILOT_BENCHMARK_PROTOCOL.md), and [trust and evidence](TRUST.md). Against Handy on 20 held-out clips, `parakeet-en` matched its accuracy and delivered text sooner with less memory; the bundled default (Whisper base) is less accurate and slower than Handy ([comparison](docs/evaluation/OPEN_SOURCE_COMPARISON_2026-12-11.md)). No valid paired result against Wispr Flow exists yet.
 
 ## Documentation and contributions
 

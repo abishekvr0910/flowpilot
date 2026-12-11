@@ -211,6 +211,8 @@ def test_ac7_hud_stops_animation_when_hidden_edge_or_reduced(app, monkeypatch, t
         assert not hud._anim_timer.isActive()
         hud.show()
         assert hud._anim_timer.isActive()
+        hud.show_toast("Listening")
+        assert not hud.grab().isNull()
         hud.set_presentation("edge")
         assert not hud._anim_timer.isActive()
         assert hud._visual_style == "kitty"

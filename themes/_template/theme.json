@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "mint-ink",
+  "name": "Mint Ink",
+  "words": {
+    "effect": "glow",
+    "color": "#B9FFD9",
+    "accent": "#36CE84"
+  },
+  "reveal": {
+    "word_ms": 55,
+    "hold_ms": 2200
+  }
+}

@@ -29,7 +29,7 @@ python -X utf8 tests/run_all_tests.py
 npm test
 ```
 
-The runner currently defines 60 suites (2026-10-27). Use `python -X utf8 tests/run_all_tests.py --require-all` for release verification. Physical microphone, audio-ducking, clipboard-sequence, and real-editor insertion checks may be skipped in hosted headless CI; a skip is not a pass for those behaviors. Require a green [GitHub Actions run](https://github.com/abishekvr0910/flowpilot/actions/workflows/ci.yml) for the intended commit and perform explicit interactive Windows hardware and insertion checks before release. If CI is red, stop and investigate; do not reuse results from an older tag.
+The runner currently defines 78 suites (2026-11-23). Use `python -X utf8 tests/run_all_tests.py --require-all` for release verification. Physical microphone, audio-ducking, clipboard-sequence, and real-editor insertion checks may be skipped in hosted headless CI; a skip is not a pass for those behaviors. Require a green [GitHub Actions run](https://github.com/abishekvr0910/flowpilot/actions/workflows/ci.yml) for the intended commit and perform explicit interactive Windows hardware and insertion checks before release. If CI is red, stop and investigate; do not reuse results from an older tag.
 
 ## Inspect the exact artifact
 
@@ -56,7 +56,7 @@ Use [RELEASE_EVIDENCE_TEMPLATE.md](RELEASE_EVIDENCE_TEMPLATE.md) for each candid
 - A dependency and model inventory from the built bundle, with applicable license/NOTICE files. Include art assets as well as code dependencies.
 - Release-specific limitations and recovery instructions. Record the previous download for rollback; do not promise downgrade-compatible profile files without testing them.
 
-Before marketing broader security assurance, verify the optional API's token and WebSocket origin checks in the exact release, add request limits, minimize window-title diagnostics, and define which clipboard formats are supported. Track each as a real engineering issue with verification; documentation alone does not implement these controls. Public support follows [SUPPORT.md](../../SUPPORT.md); private security reports follow [SECURITY.md](../../SECURITY.md).
+Before marketing broader security assurance, verify the optional API's token and WebSocket origin checks in the exact release, add request limits, minimize window-title diagnostics, and confirm in the exact release that clipboard restoration keeps the formats listed in [SECURITY.md](../../SECURITY.md) and leaves unsupported content untouched. Track each as a real engineering issue with verification; documentation alone does not implement these controls. Public support follows [SUPPORT.md](../../SUPPORT.md); private security reports follow [SECURITY.md](../../SECURITY.md).
 
 ## Publish only after review
 

@@ -7,9 +7,11 @@ atomic temp-to-final replacement, and integrity verification.
 
 import os
 import sys
+import threading
 import tempfile
 import unittest
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -210,6 +212,311 @@ class TestModelDownloader(unittest.TestCase):
                             self.assertEqual(int(cl), spec.size, f"Size mismatch for {spec.name} at {spec.url}")
                 except Exception as e:
                     self.fail(f"Failed to access registered model URL for {model_name}/{spec.name}: {spec.url} ({e})")
+
+
+class TestResumableDownloadHttpServer(unittest.TestCase):
+    """Scripted local HTTP server suite verifying resumable downloads and failure paths."""
+
+    def setUp(self):
+        self.requests_seen = []
+        self._handler_fn = None
+        parent = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                parent.requests_seen.append({
+                    "path": self.path,
+                    "range": self.headers.get("Range"),
+                })
+                if parent._handler_fn is not None:
+                    parent._handler_fn(self)
+
+            def log_message(self, format, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.port = self.server.server_port
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+    def _spec_for(self, payload: bytes, name: str = "model.bin", path: str = "/model.bin", size_override: int | None = None):
+        return ModelFileSpec(
+            name=name,
+            url=f"http://127.0.0.1:{self.port}{path}",
+            size=len(payload) if size_override is None else size_override,
+            sha256=hashlib.sha256(payload).hexdigest(),
+        )
+
+    def test_resume_from_partial_file_via_http_206(self):
+        payload = (b"FlowPilotRangeTest-" * 6000)[:96000]
+        half = len(payload) // 2
+        spec = self._spec_for(payload)
+
+        def handle(req):
+            rng = req.headers.get("Range")
+            if rng == f"bytes={half}-":
+                body = payload[half:]
+                req.send_response(206)
+                req.send_header("Content-Range", f"bytes {half}-{len(payload) - 1}/{len(payload)}")
+                req.send_header("Content-Length", str(len(body)))
+                req.end_headers()
+                req.wfile.write(body)
+            else:
+                req.send_response(400)
+                req.end_headers()
+
+        self._handler_fn = handle
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            (dest / ".model.bin.part").write_bytes(payload[:half])
+            with patch("engine.model_downloader.get_model_specs", return_value=[spec]):
+                ok, msg, _ = download_model("small", target_dir=dest, _allow_insecure_loopback=True)
+            self.assertTrue(ok, msg)
+            self.assertEqual((dest / "model.bin").read_bytes(), payload)
+            self.assertFalse((dest / ".model.bin.part").exists())
+            self.assertEqual(self.requests_seen[0]["range"], f"bytes={half}-")
+
+    def test_wrong_content_range_restarts_cleanly_from_zero(self):
+        payload = b"ABCD" * 512
+        spec = self._spec_for(payload)
+        calls = {"n": 0}
+
+        def handle(req):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                body = payload[10:]
+                req.send_response(206)
+                req.send_header("Content-Range", f"bytes 0-{len(body) - 1}/{len(payload)}")
+                req.send_header("Content-Length", str(len(body)))
+                req.end_headers()
+                req.wfile.write(body)
+            else:
+                req.send_response(200)
+                req.send_header("Content-Length", str(len(payload)))
+                req.end_headers()
+                req.wfile.write(payload)
+
+        self._handler_fn = handle
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            (dest / ".model.bin.part").write_bytes(payload[:100])
+            with patch("engine.model_downloader.get_model_specs", return_value=[spec]):
+                ok, msg, _ = download_model("small", target_dir=dest, _allow_insecure_loopback=True)
+            self.assertTrue(ok, msg)
+            self.assertEqual(calls["n"], 2)
+            self.assertEqual((dest / "model.bin").read_bytes(), payload)
+
+    def test_ignored_range_http_200_overwrites_without_doubling(self):
+        payload = b"WXYZ" * 400
+        spec = self._spec_for(payload)
+
+        def handle(req):
+            req.send_response(200)
+            req.send_header("Content-Length", str(len(payload)))
+            req.end_headers()
+            req.wfile.write(payload)
+
+        self._handler_fn = handle
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            (dest / ".model.bin.part").write_bytes(payload[:300])
+            with patch("engine.model_downloader.get_model_specs", return_value=[spec]):
+                ok, msg, _ = download_model("small", target_dir=dest, _allow_insecure_loopback=True)
+            self.assertTrue(ok, msg)
+            self.assertEqual((dest / "model.bin").read_bytes(), payload)
+
+    def test_http_416_clears_part_and_restarts(self):
+        payload = b"416-Restart-" * 200
+        spec = self._spec_for(payload)
+        calls = {"n": 0}
+
+        def handle(req):
+            calls["n"] += 1
+            if req.headers.get("Range"):
+                req.send_response(416)
+                req.end_headers()
+            else:
+                req.send_response(200)
+                req.send_header("Content-Length", str(len(payload)))
+                req.end_headers()
+                req.wfile.write(payload)
+
+        self._handler_fn = handle
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            (dest / ".model.bin.part").write_bytes(payload[:128])
+            with patch("engine.model_downloader.get_model_specs", return_value=[spec]):
+                ok, msg, _ = download_model("small", target_dir=dest, _allow_insecure_loopback=True)
+            self.assertTrue(ok, msg)
+            self.assertEqual(calls["n"], 2)
+            self.assertEqual((dest / "model.bin").read_bytes(), payload)
+
+    def test_corrupt_sha256_deletes_part_and_fails(self):
+        expected = b"good-bytes" * 100
+        corrupt = b"bad!-bytes" * 100
+        spec = self._spec_for(expected)
+
+        def handle(req):
+            req.send_response(200)
+            req.send_header("Content-Length", str(len(corrupt)))
+            req.end_headers()
+            req.wfile.write(corrupt)
+
+        self._handler_fn = handle
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            with patch("engine.model_downloader.get_model_specs", return_value=[spec]):
+                ok, msg, _ = download_model("small", target_dir=dest, _allow_insecure_loopback=True)
+            self.assertFalse(ok)
+            self.assertIn("Checksum verification failed", msg)
+            self.assertFalse((dest / ".model.bin.part").exists())
+            self.assertFalse((dest / "model.bin").exists())
+
+    def test_oversized_header_and_stream_rejected(self):
+        payload = b"tiny" * 50
+        spec = self._spec_for(payload)
+
+        # Case 1: Content-Length > spec.size
+        def handle_header(req):
+            req.send_response(200)
+            req.send_header("Content-Length", str(len(payload) + 128))
+            req.end_headers()
+            req.wfile.write(payload + b"x" * 128)
+
+        self._handler_fn = handle_header
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            with patch("engine.model_downloader.get_model_specs", return_value=[spec]):
+                ok, msg, _ = download_model("small", target_dir=dest, _allow_insecure_loopback=True)
+            self.assertFalse(ok)
+            self.assertIn("Oversized", msg)
+            self.assertFalse((dest / ".model.bin.part").exists())
+
+        # Case 2: No Content-Length, stream sends extra bytes beyond spec.size
+        def handle_stream(req):
+            req.send_response(200)
+            req.end_headers()
+            req.wfile.write(payload + b"extra-payload-bytes")
+
+        self._handler_fn = handle_stream
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            with patch("engine.model_downloader.get_model_specs", return_value=[spec]):
+                ok, msg, _ = download_model("small", target_dir=dest, _allow_insecure_loopback=True)
+            self.assertFalse(ok)
+            self.assertIn("Oversized", msg)
+            self.assertFalse((dest / ".model.bin.part").exists())
+
+    def test_cancel_preserves_part_and_second_call_resumes(self):
+        payload = os.urandom(140000)
+        spec = self._spec_for(payload)
+        first_chunk = 65536
+
+        def handle(req):
+            rng = req.headers.get("Range")
+            if rng and rng.startswith("bytes="):
+                start = int(rng[len("bytes="):].rstrip("-"))
+                body = payload[start:]
+                req.send_response(206)
+                req.send_header("Content-Range", f"bytes {start}-{len(payload) - 1}/{len(payload)}")
+                req.send_header("Content-Length", str(len(body)))
+                req.end_headers()
+                req.wfile.write(body)
+            else:
+                req.send_response(200)
+                req.send_header("Content-Length", str(len(payload)))
+                req.end_headers()
+                req.wfile.write(payload[:first_chunk])
+                req.wfile.flush()
+                req.wfile.write(payload[first_chunk:])
+
+        self._handler_fn = handle
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            progress_calls = {"n": 0}
+
+            def cancel_after_chunk():
+                return progress_calls["n"] >= 1
+
+            def on_prog(pct, done, total, fname):
+                progress_calls["n"] += 1
+
+            with patch("engine.model_downloader.get_model_specs", return_value=[spec]):
+                ok1, msg1, _ = download_model(
+                    "small",
+                    target_dir=dest,
+                    progress_callback=on_prog,
+                    cancel_check=cancel_after_chunk,
+                    _allow_insecure_loopback=True,
+                )
+            self.assertFalse(ok1)
+            self.assertIn("cancelled", msg1.lower())
+            part_path = dest / ".model.bin.part"
+            self.assertTrue(part_path.is_file())
+            saved_len = part_path.stat().st_size
+            self.assertGreater(saved_len, 0)
+            self.assertLess(saved_len, len(payload))
+
+            with patch("engine.model_downloader.get_model_specs", return_value=[spec]):
+                ok2, msg2, _ = download_model("small", target_dir=dest, _allow_insecure_loopback=True)
+            self.assertTrue(ok2, msg2)
+            self.assertEqual((dest / "model.bin").read_bytes(), payload)
+            self.assertFalse(part_path.exists())
+            self.assertEqual(self.requests_seen[-1]["range"], f"bytes={saved_len}-")
+
+    def test_dropped_stream_retries_and_resumes(self):
+        payload = os.urandom(90000)
+        split = 70000
+        spec = self._spec_for(payload)
+        calls = {"n": 0}
+
+        def handle(req):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                req.send_response(200)
+                req.send_header("Content-Length", str(len(payload)))
+                req.end_headers()
+                req.wfile.write(payload[:split])
+                req.wfile.flush()
+                # Prematurely stop writing and close connection
+                return
+            rng = req.headers.get("Range")
+            self.assertIsNotNone(rng)
+            start = int(rng[len("bytes="):].rstrip("-"))
+            body = payload[start:]
+            req.send_response(206)
+            req.send_header("Content-Range", f"bytes {start}-{len(payload) - 1}/{len(payload)}")
+            req.send_header("Content-Length", str(len(body)))
+            req.end_headers()
+            req.wfile.write(body)
+
+        self._handler_fn = handle
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            with patch("engine.model_downloader.get_model_specs", return_value=[spec]):
+                ok, msg, _ = download_model("small", target_dir=dest, max_retries=3, _allow_insecure_loopback=True)
+            self.assertTrue(ok, msg)
+            self.assertEqual(calls["n"], 2)
+            self.assertEqual((dest / "model.bin").read_bytes(), payload)
+
+    def test_non_loopback_http_rejected(self):
+        spec = ModelFileSpec(
+            name="model.bin",
+            url="http://example.invalid/model.bin",
+            size=10,
+            sha256=hashlib.sha256(b"0123456789").hexdigest(),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            with patch("engine.model_downloader.get_model_specs", return_value=[spec]):
+                ok, msg, _ = download_model("small", target_dir=dest, _allow_insecure_loopback=True)
+            self.assertFalse(ok)
+            self.assertIn("Insecure model URL scheme", msg)
 
 
 if __name__ == "__main__":

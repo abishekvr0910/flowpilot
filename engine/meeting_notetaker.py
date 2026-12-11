@@ -32,11 +32,20 @@ try:
 except Exception:
     sd = None
 
+from engine.config import get_config_dir
 from engine.stt_engine import get_stt_engine
 from engine.meeting_deliberation import MeetingDeliberationEngine, RetentionPolicy
 
-MEETINGS_DIR = Path.home() / ".flowpilot" / "meetings"
-MEETINGS_DIR.mkdir(parents=True, exist_ok=True)
+_INITIAL_MEETINGS_DIR = get_config_dir() / "meetings"
+MEETINGS_DIR = _INITIAL_MEETINGS_DIR
+
+
+def _resolve_meetings_dir(storage_dir: Optional[Path] = None) -> Path:
+    if storage_dir is not None:
+        return Path(storage_dir)
+    if MEETINGS_DIR != _INITIAL_MEETINGS_DIR:
+        return Path(MEETINGS_DIR)
+    return get_config_dir() / "meetings"
 
 ACTION_ITEM_PATTERNS = [
     r"\b(i will|i'll|we will|we'll|let's|lets|we need to|need to|have to|should|must)\b",
@@ -85,6 +94,12 @@ TEMPLATES = {
         "description": "Key takeaways, notable quotes, Q&A summaries, and reference links.",
     }
 }
+
+
+#: The notetaker's own settings file in the meetings folder. No ".json" extension, so the
+#: meeting list never treats it as a meeting; kept out of the shared config, which other
+#: windows save wholesale from their in-memory copies.
+SUMMARY_WRITER_FILE = ".summary-writer"
 
 
 class ActionItem(str):
@@ -469,11 +484,14 @@ class MeetingNotetakerEngine:
         self,
         on_segment: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_audio_level: Optional[Callable[[float], None]] = None,
-        two_track_mode: bool = False
+        two_track_mode: bool = False,
+        storage_dir: Optional[Path] = None,
     ):
         self.on_segment = on_segment
         self.on_audio_level = on_audio_level
         self.two_track_mode = bool(two_track_mode)
+        self._storage_dir = Path(storage_dir) if storage_dir is not None else None
+        self.meetings_dir = _resolve_meetings_dir(self._storage_dir)
         self._lock = threading.RLock()
         self._active_session: Optional[MeetingSession] = None
         self._is_recording = False
@@ -485,7 +503,7 @@ class MeetingNotetakerEngine:
         self.target_language: str = "en"
 
         # Guided AI Deliberation Engine with persisted retention policy
-        self.deliberation = MeetingDeliberationEngine(storage_dir=MEETINGS_DIR)
+        self.deliberation = MeetingDeliberationEngine(storage_dir=self.meetings_dir)
         try:
             from engine.config import load_config
             cfg = load_config()
@@ -742,7 +760,9 @@ class MeetingNotetakerEngine:
             m_id = meeting_dict.get("meeting_id")
             if not m_id:
                 return
-            out_file = MEETINGS_DIR / f"{m_id}.json"
+            mdir = _resolve_meetings_dir(self._storage_dir)
+            mdir.mkdir(parents=True, exist_ok=True)
+            out_file = mdir / f"{m_id}.json"
             save_payload = dict(meeting_dict)
             if "action_items" in save_payload and isinstance(save_payload["action_items"], list):
                 serialized_acts = []
@@ -769,7 +789,10 @@ class MeetingNotetakerEngine:
     def list_saved_meetings(self) -> List[Dict[str, Any]]:
         """Returns list of past saved meetings sorted newest first."""
         meetings = []
-        for f in MEETINGS_DIR.glob("*.json"):
+        mdir = _resolve_meetings_dir(self._storage_dir)
+        if not mdir.exists():
+            return meetings
+        for f in mdir.glob("*.json"):
             try:
                 with open(f, "r", encoding="utf-8") as fp:
                     data = json.load(fp)
@@ -789,7 +812,7 @@ class MeetingNotetakerEngine:
         return meetings
 
     def load_meeting(self, meeting_id: str) -> Optional[Dict[str, Any]]:
-        target = MEETINGS_DIR / f"{meeting_id}.json"
+        target = _resolve_meetings_dir(self._storage_dir) / f"{meeting_id}.json"
         if not target.exists():
             return None
         try:
@@ -811,8 +834,59 @@ class MeetingNotetakerEngine:
         except Exception:
             return None
 
+    @property
+    def summary_model(self) -> str:
+        """The local model chosen to write summaries; "" means the built-in summary."""
+        try:
+            data = json.loads((self.meetings_dir / SUMMARY_WRITER_FILE).read_text(encoding="utf-8"))
+            return str(data.get("model", "") or "").strip()
+        except (OSError, ValueError, AttributeError):
+            return ""
+
+    def set_summary_model(self, model: str) -> None:
+        self.meetings_dir.mkdir(parents=True, exist_ok=True)
+        (self.meetings_dir / SUMMARY_WRITER_FILE).write_text(
+            json.dumps({"model": str(model or "").strip()}), encoding="utf-8")
+
+    def rewrite_summary_with_local_model(
+        self,
+        meeting_id: str,
+        client: Any = None,
+        model: Optional[str] = None,
+        deadline_s: float = 180.0,
+    ) -> Optional[Dict[str, Any]]:
+        """Rewrite a saved meeting's summary with the chosen local model.
+
+        Slow: call it off the UI thread. Returns the saved summary, or None when no
+        model is chosen, the model fails, or the meeting is gone (the rules summary stays).
+        """
+        from engine.meeting_summarizer import summarize_with_local_model
+
+        data = self.load_meeting(meeting_id)
+        if not data:
+            return None
+        if client is None:
+            from engine.config import load_config
+            from engine.local_llm import LocalLLMProvider
+            cfg = load_config()
+            model = model or self.summary_model
+            if not model:
+                return None
+            client = LocalLLMProvider(base_url=cfg.get("local_llm_endpoint"), model=model,
+                                      timeout=deadline_s, enabled=True)
+        if not model:
+            return None
+        result = summarize_with_local_model(data, client, model=model, deadline_s=deadline_s)
+        if result is None:
+            return None
+        with self._lock:
+            if self.load_meeting(meeting_id) is None:
+                return None
+            self._save_session_dict(result)
+        return result
+
     def delete_meeting(self, meeting_id: str) -> bool:
-        target = MEETINGS_DIR / f"{meeting_id}.json"
+        target = _resolve_meetings_dir(self._storage_dir) / f"{meeting_id}.json"
         if target.exists():
             try:
                 target.unlink()
@@ -822,7 +896,7 @@ class MeetingNotetakerEngine:
         return False
 
     def update_meeting(self, meeting_id: str, updates: Dict[str, Any]) -> bool:
-        target = MEETINGS_DIR / f"{meeting_id}.json"
+        target = _resolve_meetings_dir(self._storage_dir) / f"{meeting_id}.json"
         if not target.exists():
             return False
         try:

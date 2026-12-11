@@ -2,7 +2,7 @@
 
 FlowPilot application source is licensed under [MIT](LICENSE). The application also depends on third-party Python packages, native libraries, Qt components, and speech model assets. This page is an **inventory for review**, not a legal opinion or a claim that every notice has been audited in the packaged executable.
 
-The direct runtime dependencies are listed in [pyproject.toml](pyproject.toml) and [requirements.txt](requirements.txt). Important packaged components include PySide6/Qt, faster-whisper, CTranslate2, ONNX Runtime, Silero VAD model assets, sounddevice/PortAudio, soundfile/libsndfile, NumPy, pywin32, pycaw, comtypes, pyperclip, and psutil. The final bundle may contain additional transitive dependencies.
+The direct runtime dependencies are listed in [pyproject.toml](pyproject.toml) and [requirements.txt](requirements.txt). Important packaged components include PySide6/Qt, faster-whisper, CTranslate2, transcribe.cpp, ONNX Runtime, Silero VAD model assets, sounddevice/PortAudio, soundfile/libsndfile, NumPy, pywin32, pycaw, comtypes, pyperclip, and psutil. The final bundle may contain additional transitive dependencies.
 
 ## Packaged Release Candidate Notice Files
 
@@ -13,6 +13,8 @@ The `licenses/` directory contains copies of notices packaged with release candi
 - Silero VAD's upstream MIT license copy is in `licenses/models/`. The ONNX runtime binaries have their own bundled notices under `_internal/onnxruntime/`.
 - AI4Bharat IndicConformer Tamil specialist ASR model (MIT License). Upstream model by AI4Bharat (IIT Madras). License copy is in `licenses/models/AI4Bharat-IndicConformer-LICENSE.txt`.
 - CTranslate2 and Hugging Face Tokenizers license copies are in `licenses/python/` because their installed wheels did not contain a separate license file in this build.
+- transcribe.cpp 0.6.0 (MIT) runs the optional Parakeet English model. Its Python binding and native libraries (ggml, MIT; miniz, MIT; Silero VAD, MIT) ship in `_internal/transcribe_cpp_native/`, with license copies in `licenses/python/transcribe-cpp-0.6.0/` and `licenses/python/transcribe-cpp-native-0.6.0/`.
+- The optional Parakeet Unified EN 0.6B model is not in the installer; it is downloaded on request from [handy-computer/parakeet-unified-en-0.6b-gguf](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf), a GGUF conversion of [nvidia/parakeet-unified-en-0.6b](https://huggingface.co/nvidia/parakeet-unified-en-0.6b). Licensed by NVIDIA Corporation under the NVIDIA Open Model License; the agreement and the converter's NOTICE are in `licenses/models/NVIDIA-Parakeet-Unified-EN-LICENSE.txt` and `licenses/models/NVIDIA-Parakeet-Unified-EN-NOTICE.txt`.
 
 These files improve the notice set but do not constitute a legal opinion or proof that every nested native dependency has been reviewed. The published general release still requires the artifact-level review below.
 

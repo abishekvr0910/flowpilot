@@ -94,7 +94,7 @@
 - **Injection Pipeline**:
   1. *Target Inspection*: Resolves target HWND, process name, and leaf edit control (`_find_edit_control`).
   2. *UIPI Preflight*: `windows_integrity.target_has_higher_integrity` inspects token integrity level (Low, Medium, High, System). Safely refuses blind keystroke dispatch if target is elevated to prevent silent UIPI drops.
-  3. *Clipboard Sequence Protection*: Tracks `GetClipboardSequenceNumber` before and after paste; restores clipboard after verified sequence progression.
+  3. *Clipboard Preservation* (`engine.clipboard_snapshot`): Snapshots every format that can be restored byte for byte, then records the `GetClipboardSequenceNumber` value right after FlowPilot's own write. The delayed restore runs only if the sequence and text still match, and checks and writes under one clipboard ownership, so a newer copy is never overwritten. Content that cannot be restored exactly is left untouched: a single line is typed, multi-line text is held for Copy Last.
   4. *Slow-App Profile Delay*: Configurable per-app delays for heavyweight Electron/IDE targets (Slack, Notion, VS Code).
   5. *Truthful Status Verification*: Performs `WM_GETTEXT` before and after paste. Returns structured `InjectionResult` (`CONFIRMED_INSERTED`, `SENT_UNVERIFIED`, `FAILED_RECOVERY_AVAILABLE`, `ERROR`). Never reports success unless physical insertion is verified.
 - **Dedicated Recovery**:
@@ -141,7 +141,7 @@
                         v
            [Orchestrator: INSERTING_TEXT]
          - TextInjector verifies UIPI integrity & target focus
-         - Caches clipboard, sets transcript, simulates Ctrl+V
+         - Snapshots clipboard, sets transcript, simulates Ctrl+V
          - Observes WM_GETTEXT / document sequence changes
                         |
                         v

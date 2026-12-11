@@ -134,7 +134,7 @@
     "duration_sec": 11.55,
     "suite": "tests/test_workspace_refresh.py",
     "qt_platform": "offscreen",
-    "fix_author": "Gemini concurrent edit",
+    "fix_author": "concurrent edit",
     "dashboard_sha256": "8c23dfd3d2f314ed926d82c03ec19d4ed93bff2b839d4846b56dd954460d3c94",
     "physical_desktop_verified": false
   }

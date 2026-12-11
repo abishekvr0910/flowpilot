@@ -3,7 +3,7 @@
 import sys
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 import pyperclip
 
 # Add project root to sys.path
@@ -13,7 +13,10 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import win32gui
 import win32con
+from engine import clipboard_snapshot as cs
+from engine.clipboard_snapshot import ClipboardSnapshot
 from engine.text_injector import TextInjector, InjectionStatus, InjectionResult
+from tests.clipboard_fakes import MemoryClipboard, installed, text_bytes
 from tests.notepad_harness import (
     focus_notepad_document, is_interactive_desktop,
     open_test_notepad, cleanup_test_fixture,
@@ -28,6 +31,49 @@ def test_active_window_focus_is_preserved():
         TextInjector._safe_set_foreground(12345)
     key_event.assert_not_called()
     attach.assert_not_called()
+
+
+def test_input_queues_detach_after_focus_attempt():
+    # pywin32 returns None on success and raises on failure.
+    with patch("ctypes.windll.kernel32.GetCurrentThreadId", return_value=1), \
+         patch("ctypes.windll.user32.AllowSetForegroundWindow"), \
+         patch("engine.text_injector.win32gui.GetForegroundWindow", side_effect=[10, 10, 20, 20]), \
+         patch("engine.text_injector.win32gui.ShowWindow"), \
+         patch("engine.text_injector.win32gui.BringWindowToTop", side_effect=OSError()), \
+         patch("engine.text_injector.win32api.keybd_event"), \
+         patch("engine.text_injector.win32process.GetWindowThreadProcessId", side_effect=[(2, 10), (3, 20)]), \
+         patch("engine.text_injector.win32process.AttachThreadInput",
+               side_effect=[None, OSError(), None, None, None]) as attach:
+        TextInjector._safe_set_foreground(20)
+    assert attach.call_args_list == [
+        call(1, 2, True), call(1, 3, True), call(2, 3, True),
+        call(2, 3, False), call(1, 2, False),
+    ]
+
+
+def test_focus_bypass_never_sends_a_bare_alt_tap():
+    """Office reads a lone Alt press and release as "show the ribbon shortcuts" and moves
+    keyboard focus off the document, so the next Ctrl+V pastes into the ribbon. A mask key
+    must sit between Alt down and Alt up."""
+    keyup = 0x0002
+    alt = 0x12
+    events = []
+    with patch("ctypes.windll.kernel32.GetCurrentThreadId", return_value=1), \
+         patch("ctypes.windll.user32.AllowSetForegroundWindow"), \
+         patch("engine.text_injector.win32gui.GetForegroundWindow", side_effect=[10, 10, 20, 20]), \
+         patch("engine.text_injector.win32gui.ShowWindow"), \
+         patch("engine.text_injector.win32gui.BringWindowToTop"), \
+         patch("engine.text_injector.win32gui.SetForegroundWindow"), \
+         patch("engine.text_injector.win32api.keybd_event",
+               side_effect=lambda vk, scan, flags, extra=0: events.append((vk, flags & keyup))), \
+         patch("engine.text_injector.win32process.GetWindowThreadProcessId", side_effect=[(2, 10), (3, 20)]), \
+         patch("engine.text_injector.win32process.AttachThreadInput"):
+        assert TextInjector._safe_set_foreground(20)
+    down_at, up_at = events.index((alt, 0)), events.index((alt, keyup))
+    between = events[down_at + 1:up_at]
+    mask = TextInjector.MENU_MASK_VK
+    assert (mask, 0) in between and (mask, keyup) in between, events
+    assert all(vk != alt for vk, _ in between)
 
 
 def test_find_edit_control_when_editor_is_not_first_child():
@@ -138,37 +184,41 @@ def test_clipboard_copy_failure_and_unicode_fallback():
         assert res.chars_sent == len("Fallback text test")
         mock_unicode.assert_called_once_with("Fallback text test", 12345)
 
+def _reset_clipboard_state():
+    TextInjector._restore_timer = None
+    TextInjector._original_clipboard = None
+    TextInjector._last_copy_seq = None
+    TextInjector._last_write_seq = None
+
+
 def test_focus_loss_after_staging_preserves_clipboard_and_recovery():
     """Verify that if focus is lost after clipboard staging, original clipboard is restored and dictated text is preserved in recovery."""
+    _reset_clipboard_state()
     original_clip = "OriginalUserClipboardContent"
     dictated_text = "DictatedConfidentialText"
-
-    # State tracking
-    current_clip = [original_clip]
-    def fake_paste(*args, **kwargs):
-        return current_clip[0]
-    def fake_copy(t, *args, **kwargs):
-        current_clip[0] = t
-        return True
+    board = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes(original_clip))])
 
     # 1st call to _resolve_verified_foreground succeeds (initial focus check)
     # 2nd call fails (focus switched during staging)
     resolve_calls = [(True, 12345, None), (False, 99999, "Focus switched to 99999")]
 
-    with patch.object(TextInjector, '_resolve_verified_foreground', side_effect=resolve_calls), \
+    with installed(board), \
+         patch.object(TextInjector, '_uses_native_clipboard', return_value=True), \
+         patch.object(TextInjector, '_resolve_verified_foreground', side_effect=resolve_calls), \
+         patch.object(TextInjector, '_is_password_target', return_value=(False, "")), \
          patch('engine.text_injector.target_has_higher_integrity', return_value=False), \
-         patch.object(TextInjector, '_safe_clipboard_paste', side_effect=fake_paste), \
-         patch.object(TextInjector, '_safe_clipboard_copy', side_effect=fake_copy), \
          patch('engine.text_injector.win32gui.IsWindow', return_value=True), \
-         patch('engine.text_injector.win32gui.GetForegroundWindow', return_value=12345):
+         patch('engine.text_injector.win32gui.GetForegroundWindow', return_value=12345), \
+         patch('engine.text_injector.win32api.keybd_event') as keybd:
 
         res = TextInjector.inject_with_status(dictated_text, target_hwnd=12345, preserve_clipboard=True)
         assert res.status == InjectionStatus.FAILED_RECOVERY_AVAILABLE
         assert res.recovery_available is True
         # Dictated text is preserved in recovery buffer
         assert TextInjector.last_injected_text == dictated_text
-        # Original clipboard is preserved
-        assert current_clip[0] == original_clip
+        # Original clipboard is back before the result returns, and no paste was sent
+        assert board.text() == original_clip
+        keybd.assert_not_called()
 
 def test_slow_app_timing_and_dwell():
     """Verify that slow and remote applications trigger extended dwell and hold delays per Wispr guidance."""
@@ -177,11 +227,12 @@ def test_slow_app_timing_and_dwell():
     assert "mstsc.exe" in TextInjector.REMOTE_APP_PROCESSES
 
     # Verify behavioral hold and dwell resolution
+    fixture = ClipboardSnapshot.from_text("Existing clipboard fixture")
     with patch.object(TextInjector, '_get_target_process_name', return_value="slack.exe"), \
          patch('engine.text_injector.target_has_higher_integrity', return_value=False), \
          patch.object(TextInjector, '_resolve_verified_foreground', return_value=(True, 100, None)), \
          patch.object(TextInjector, '_safe_clipboard_copy', return_value=True), \
-         patch.object(TextInjector, '_safe_clipboard_paste', return_value="Existing clipboard fixture"), \
+         patch.object(TextInjector, '_capture_clipboard', return_value=fixture), \
          patch.object(TextInjector, '_original_clipboard', None), \
          patch('engine.text_injector.win32gui.IsWindow', return_value=True), \
          patch('engine.text_injector.win32gui.GetForegroundWindow', return_value=100), \
@@ -202,7 +253,7 @@ def test_slow_app_timing_and_dwell():
          patch('engine.text_injector.target_has_higher_integrity', return_value=False), \
          patch.object(TextInjector, '_resolve_verified_foreground', return_value=(True, 200, None)), \
          patch.object(TextInjector, '_safe_clipboard_copy', return_value=True), \
-         patch.object(TextInjector, '_safe_clipboard_paste', return_value="Existing clipboard fixture"), \
+         patch.object(TextInjector, '_capture_clipboard', return_value=fixture), \
          patch.object(TextInjector, '_original_clipboard', None), \
          patch('engine.text_injector.win32gui.IsWindow', return_value=True), \
          patch('engine.text_injector.win32gui.GetForegroundWindow', return_value=200), \
@@ -224,23 +275,11 @@ def test_slow_app_timing_and_dwell():
 
 def test_focus_loss_with_newer_user_copy_preserves_user_copy():
     """Verify that if the user copies new text right as focus shifts, focus-loss abort preserves user's new copy."""
+    _reset_clipboard_state()
     original_clip = "PreDictationClip"
     dictated_text = "DictatedText"
     user_new_copy = "UserNewCopyContent"
-
-    current_clip = [original_clip]
-    seq_counter = [100]
-
-    def fake_paste(*args, **kwargs):
-        return current_clip[0]
-
-    def fake_copy(t, *args, **kwargs):
-        current_clip[0] = t
-        seq_counter[0] += 1
-        return True
-
-    def fake_seq():
-        return seq_counter[0]
+    board = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes(original_clip))])
 
     # Focus changes on 2nd check
     def resolve_side_effect(hwnd):
@@ -248,54 +287,57 @@ def test_focus_loss_with_newer_user_copy_preserves_user_copy():
             resolve_side_effect.calls += 1
             return (True, 12345, None)
         # User copied new content right as focus switched!
-        current_clip[0] = user_new_copy
-        seq_counter[0] = 105
+        board.other_app_copy(user_new_copy)
         return (False, 99999, "Focus switched to 99999")
     resolve_side_effect.calls = 0
 
-    with patch.object(TextInjector, '_resolve_verified_foreground', side_effect=resolve_side_effect), \
+    with installed(board), \
+         patch.object(TextInjector, '_uses_native_clipboard', return_value=True), \
+         patch.object(TextInjector, '_resolve_verified_foreground', side_effect=resolve_side_effect), \
+         patch.object(TextInjector, '_is_password_target', return_value=(False, "")), \
          patch('engine.text_injector.target_has_higher_integrity', return_value=False), \
-         patch.object(TextInjector, '_safe_clipboard_paste', side_effect=fake_paste), \
-         patch.object(TextInjector, '_safe_clipboard_copy', side_effect=fake_copy), \
-         patch.object(TextInjector, '_get_clipboard_sequence_number', side_effect=fake_seq), \
          patch('engine.text_injector.win32gui.IsWindow', return_value=True), \
          patch('engine.text_injector.win32gui.GetForegroundWindow', return_value=12345):
 
         res = TextInjector.inject_with_status(dictated_text, target_hwnd=12345, preserve_clipboard=True)
         assert res.status == InjectionStatus.FAILED_RECOVERY_AVAILABLE
         # The user's new copy must NOT be overwritten by original_clip
-        assert current_clip[0] == user_new_copy
+        assert board.text() == user_new_copy
 
 def test_clipboard_change_during_hold_prevents_overwrite():
-    """Verify that if the clipboard sequence changes before the hold timer fires, restore is aborted."""
-    current_clip = ["InjectedText"]
-    def fake_paste():
-        return current_clip[0]
-    def fake_copy(t):
-        current_clip[0] = t
-        return True
+    """A copy made during the hold survives the real scheduled restore callback."""
+    _reset_clipboard_state()
+    board = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes("PreDictationClip"))])
+    scheduled = []
 
-    TextInjector._original_clipboard = "PreDictationClip"
-    TextInjector.last_injected_text = "InjectedText"
-    TextInjector._last_copy_seq = 100
+    class CapturedTimer:
+        def __init__(self, delay, fn):
+            self.delay, self.fn, self.daemon = delay, fn, False
+            scheduled.append(self)
 
-    # User performed a new copy -> sequence number is now 101
-    with patch.object(TextInjector, '_safe_clipboard_paste', side_effect=fake_paste), \
-         patch.object(TextInjector, '_safe_clipboard_copy', side_effect=fake_copy) as mock_copy, \
-         patch.object(TextInjector, '_get_clipboard_sequence_number', return_value=101):
+        def start(self):
+            pass
 
-        # Trigger restore logic manually as the timer would
-        saved_to_restore = TextInjector._original_clipboard
-        cur = TextInjector._safe_clipboard_paste()
-        cur_seq = TextInjector._get_clipboard_sequence_number()
-        # Should abort restore
-        if cur_seq != TextInjector._last_copy_seq:
-            restore_aborted = True
-        else:
-            restore_aborted = False
+        def cancel(self):
+            pass
 
-        assert restore_aborted is True
-        mock_copy.assert_not_called()
+    with installed(board), \
+         patch.object(TextInjector, '_uses_native_clipboard', return_value=True), \
+         patch.object(TextInjector, '_resolve_verified_foreground', return_value=(True, 100, None)), \
+         patch.object(TextInjector, '_is_password_target', return_value=(False, "")), \
+         patch.object(TextInjector, '_get_target_process_name', return_value="notepad.exe"), \
+         patch('engine.text_injector.target_has_higher_integrity', return_value=False), \
+         patch('engine.text_injector.win32gui.IsWindow', return_value=True), \
+         patch('engine.text_injector.win32gui.GetForegroundWindow', return_value=100), \
+         patch('engine.text_injector.win32gui.GetClassName', return_value="Notepad"), \
+         patch('engine.text_injector.win32api.keybd_event'), \
+         patch('engine.text_injector.threading.Timer', side_effect=CapturedTimer):
+        TextInjector.inject_with_status("InjectedText", target_hwnd=100)
+        assert len(scheduled) == 1 and abs(scheduled[0].delay - 1.8) < 0.01
+        assert board.text() == "InjectedText"
+        board.other_app_copy("UserCopyDuringHold")
+        scheduled[0].fn()  # fire the restore exactly as the timer would
+    assert board.text() == "UserCopyDuringHold"
 
 def test_terminal_shift_insert_routing():
     """Verify that other terminal emulators still route to Shift+Insert."""
@@ -304,12 +346,15 @@ def test_terminal_shift_insert_routing():
     assert "powershell.exe" in TextInjector.TERMINAL_APP_PROCESSES
     assert "alacritty.exe" in TextInjector.TERMINAL_APP_PROCESSES
 
+    _reset_clipboard_state()
+    board = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes("Prior clip"))])
+
     # Mintty is outside the direct Unicode console classes.
-    with patch.object(TextInjector, '_get_target_process_name', return_value="mintty.exe"), \
+    with installed(board), \
+         patch.object(TextInjector, '_uses_native_clipboard', return_value=True), \
+         patch.object(TextInjector, '_get_target_process_name', return_value="mintty.exe"), \
          patch('engine.text_injector.target_has_higher_integrity', return_value=False), \
          patch.object(TextInjector, '_resolve_verified_foreground', return_value=(True, 300, None)), \
-         patch.object(TextInjector, '_safe_clipboard_copy', return_value=True), \
-         patch.object(TextInjector, '_safe_clipboard_paste', return_value="Prior clip"), \
          patch.object(TextInjector, '_original_clipboard', None), \
          patch('engine.text_injector.win32gui.IsWindow', return_value=True), \
          patch('engine.text_injector.win32gui.GetForegroundWindow', return_value=300), \
@@ -325,13 +370,22 @@ def test_terminal_shift_insert_routing():
         assert win32con.VK_SHIFT in called_vks
         assert win32con.VK_INSERT in called_vks
         assert win32con.VK_CONTROL not in called_vks
+        # Insert must be the extended (navigation) key. Without the flag Windows
+        # treats it as numpad Insert; with Num Lock on it then drops Shift, and
+        # mintty receives a bare Insert (ESC[2~) instead of pasting.
+        insert_flags = [call[0][2] for call in mock_keybd.call_args_list if call[0][0] == win32con.VK_INSERT]
+        assert len(insert_flags) == 2
+        assert all(flags & win32con.KEYEVENTF_EXTENDEDKEY for flags in insert_flags), insert_flags
+
+    _reset_clipboard_state()
+    board2 = MemoryClipboard([(cs.CF_UNICODETEXT, text_bytes("Prior clip"))])
 
     # Standard app (Notepad): should dispatch VK_CONTROL + ord('V')
-    with patch.object(TextInjector, '_get_target_process_name', return_value="notepad.exe"), \
+    with installed(board2), \
+         patch.object(TextInjector, '_uses_native_clipboard', return_value=True), \
+         patch.object(TextInjector, '_get_target_process_name', return_value="notepad.exe"), \
          patch('engine.text_injector.target_has_higher_integrity', return_value=False), \
          patch.object(TextInjector, '_resolve_verified_foreground', return_value=(True, 400, None)), \
-         patch.object(TextInjector, '_safe_clipboard_copy', return_value=True), \
-         patch.object(TextInjector, '_safe_clipboard_paste', return_value="Prior clip"), \
          patch.object(TextInjector, '_original_clipboard', None), \
          patch('engine.text_injector.win32gui.IsWindow', return_value=True), \
          patch('engine.text_injector.win32gui.GetForegroundWindow', return_value=400), \
@@ -362,7 +416,10 @@ def test_console_hosts_use_direct_unicode_without_clipboard():
              patch.object(TextInjector, 'inject_unicode_sendinput', return_value=True) as unicode_send:
             result = TextInjector.inject_with_status('echo hello', target_hwnd=500)
             assert result.status == InjectionStatus.SENT_UNVERIFIED
-            unicode_send.assert_called_once_with('echo hello', 500)
+            # PSReadLine in a classic console drops VK_PACKET input, so classic
+            # consoles type with real keys; Windows Terminal keeps Unicode input.
+            unicode_send.assert_called_once_with(
+                'echo hello', 500, use_virtual_keys=(window_class == 'ConsoleWindowClass'))
             clipboard_copy.assert_not_called()
 
             newline_result = TextInjector.inject_with_status('echo hello\n', target_hwnd=500)
@@ -377,6 +434,50 @@ def test_console_hosts_use_direct_unicode_without_clipboard():
             assert uncertain_result.recovery_available is True
             assert TextInjector.last_injected_text == 'echo uncertain'
             clipboard_copy.assert_not_called()
+
+def _us_layout(ch):
+    """VkKeyScan stand-in for a US layout: low byte VK, high byte 1=Shift 2=Ctrl 4=Alt."""
+    if ch.isalpha() and ch.isascii():
+        return ord(ch.upper()) | (0x100 if ch.isupper() else 0)
+    table = {" ": 0x20, "'": 0xDE, ",": 0xBC, ".": 0xBE, "?": 0x1BF, "@": 0x132, "€": 0x645}
+    return table.get(ch, -1)
+
+
+def test_typing_events_use_real_keys_in_classic_consoles():
+    from engine.text_injector import KEYEVENTF_UNICODE_FLAG, build_typing_events
+
+    events = build_typing_events("It's OK?", use_virtual_keys=True, vk_scan=_us_layout)
+    assert all(not flags & KEYEVENTF_UNICODE_FLAG for _vk, _scan, flags in events)
+    shift_downs = [e for e in events if e[0] == 0x10 and not e[2] & 0x0002]
+    assert len(shift_downs) == 4  # I, O, K and ?
+    assert (0xDE, 0, 0) in events  # apostrophe on its own key, no Shift
+
+    # No key on this layout (é) or AltGr needed (€): fall back to Unicode input.
+    mixed = build_typing_events("café €", use_virtual_keys=True, vk_scan=_us_layout)
+    unicode_chars = [scan for _vk, scan, flags in mixed if flags == KEYEVENTF_UNICODE_FLAG]
+    assert unicode_chars == [ord("é"), ord("€")]
+
+
+def test_typing_events_default_to_unicode():
+    from engine.text_injector import KEYEVENTF_UNICODE_FLAG, build_typing_events
+
+    events = build_typing_events("Hi அ", use_virtual_keys=False, vk_scan=_us_layout)
+    assert all(flags & KEYEVENTF_UNICODE_FLAG for _vk, _scan, flags in events)
+    assert [scan for _vk, scan, flags in events if not flags & 0x0002] == [ord("H"), ord("i"), ord(" "), ord("அ")]
+
+
+def test_held_modifier_forces_unicode_typing():
+    """A still-held Ctrl would turn typed letters into shortcuts (Ctrl+C interrupts a shell)."""
+    with patch.object(TextInjector, '_get_target_process_name', return_value="powershell.exe"), \
+         patch('engine.text_injector.win32gui.IsWindow', return_value=False), \
+         patch.object(TextInjector, '_resolve_verified_foreground', return_value=(True, 500, None)), \
+         patch('engine.text_injector.target_has_higher_integrity', return_value=False), \
+         patch.object(TextInjector, '_is_password_target', return_value=(False, "")), \
+         patch.object(TextInjector, '_wait_for_physical_modifiers_release', return_value=False), \
+         patch('engine.text_injector.build_typing_events', return_value=[]) as plan:
+        assert TextInjector.inject_unicode_sendinput("dir", 500, use_virtual_keys=True) is True
+        assert plan.call_args.kwargs["use_virtual_keys"] is False
+
 
 def test_terminal_dual_mode_routing():
     """Verify terminal dual-mode injector chooses direct typing or clipboard paste correctly."""
@@ -393,6 +494,7 @@ def test_terminal_dual_mode_routing():
 def test_text_injection():
     test_terminal_dual_mode_routing()
     test_active_window_focus_is_preserved()
+    test_input_queues_detach_after_focus_attempt()
     test_clipboard_is_not_physical_confirmation()
     test_clipboard_copy_failure_and_unicode_fallback()
     test_focus_loss_after_staging_preserves_clipboard_and_recovery()
@@ -560,6 +662,7 @@ def test_password_field_detection_and_injection_blocking():
     print("  -> Password field detection and injection blocking PASSED.")
 
 if __name__ == "__main__":
+    test_focus_bypass_never_sends_a_bare_alt_tap()
     test_physical_modifier_release_gate()
     test_password_field_detection_and_injection_blocking()
     success = test_text_injection()

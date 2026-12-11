@@ -1,0 +1,62 @@
+{
+  "timestamp": "20261210-210942",
+  "clip": "private\\corpus\\en\\en-cv-007.wav",
+  "audio_route": {
+    "playback": "CABLE Input (VB-Audio Virtual Cable)",
+    "capture": "CABLE Output (VB-Audio Virtual Cable)"
+  },
+  "physical_microphone": false,
+  "frames": {
+    "perch-asleep": "20261210-210942-cat-perch-asleep.png",
+    "awake": "20261210-210942-cat-awake.png",
+    "caption-hop": "20261210-210942-cat-caption-hop.png",
+    "perch-after": "20261210-210942-cat-perch-after.png"
+  },
+  "results": [
+    {
+      "check": "cat perches asleep once the theme is on",
+      "verdict": "OBSERVED",
+      "detail": "active=corner-cat, perching=True, asleep=True, hud_visible=True, size=72x72"
+    },
+    {
+      "check": "cat wakes while speech plays",
+      "verdict": "OBSERVED",
+      "detail": "awake in 106/137 samples during playback"
+    },
+    {
+      "check": "spoken utterance reaches Notepad",
+      "verdict": "OBSERVED",
+      "detail": "end_state=pasted, states=['starting', 'listening', 'stopping', 'processing', 'validating', 'formatting', 'pasted'], buffer='No one else could claim that.FlowPilot test document.'"
+    },
+    {
+      "check": "delivered text holds no words the speaker did not say",
+      "verdict": "OBSERVED",
+      "detail": "delivered='No one else could claim that.', reference='No one else could claim that.', unspoken=[]"
+    },
+    {
+      "check": "exactly one hop for the spoken utterance",
+      "verdict": "OBSERVED",
+      "detail": "on_final calls=[('fp-sess-6057d15d', True)]"
+    },
+    {
+      "check": "back on the perch after the words fade",
+      "verdict": "OBSERVED",
+      "detail": "perching=True, revealing=False"
+    },
+    {
+      "check": "silent dictation never hops",
+      "verdict": "OBSERVED",
+      "detail": "end_state=idle, states=['starting', 'listening', 'stopping', 'processing', 'idle'], on_final calls=[], text_added=''"
+    },
+    {
+      "check": "no FlowPilot window (overlay included) ever takes the foreground",
+      "verdict": "OBSERVED",
+      "detail": "samples=599, overlay=1574604, own_pid_transitions=[]"
+    },
+    {
+      "check": "Notepad holds the foreground for the whole run",
+      "verdict": "OBSERVED",
+      "detail": "notepad=1640254, transitions(ms,hwnd,pid,exe)=[(2094, 1640254, 4228, 'Notepad.exe')]"
+    }
+  ]
+}

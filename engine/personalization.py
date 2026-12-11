@@ -26,7 +26,16 @@ from engine.prompt_budget import PromptBudgetManager
 
 from engine.config import get_config_file
 
-PERSONALIZATION_FILE = get_config_file().parent / "personalization.json"
+_INITIAL_PERSONALIZATION_FILE = get_config_file().parent / "personalization.json"
+PERSONALIZATION_FILE = _INITIAL_PERSONALIZATION_FILE
+
+
+def _resolve_personalization_file(storage_path: Optional[Path] = None) -> Path:
+    if storage_path is not None:
+        return Path(storage_path)
+    if PERSONALIZATION_FILE != _INITIAL_PERSONALIZATION_FILE:
+        return Path(PERSONALIZATION_FILE)
+    return get_config_file().parent / "personalization.json"
 
 DEFAULT_DICTIONARY: List[Dict[str, Any]] = [
     {
@@ -146,7 +155,8 @@ PROTECTED_NEGATION_AND_FACT_TOKENS: Set[str] = {
 
 class PersonalizationEngine:
     def __init__(self, storage_path: Optional[Path] = None):
-        self.storage_path = storage_path or PERSONALIZATION_FILE
+        self._explicit_storage = storage_path is not None
+        self.storage_path = _resolve_personalization_file(storage_path)
         self.dictionary: List[Dict[str, Any]] = []
         self.snippets: List[Dict[str, str]] = []
         self.tombstones: List[str] = []
@@ -592,10 +602,10 @@ class PersonalizationEngine:
 
     def expand_snippets(self, text: str) -> Tuple[str, Optional[str]]:
         """
-        Checks if text contains or matches a voice snippet trigger.
-        Replaces the spoken trigger phrase with its expanded snippet.
-        Matches longer triggers first to resolve overlapping phrases.
-        Uses literal lambda replacement to guarantee zero command/template injection.
+        Checks if text contains or matches any configured voice snippet triggers.
+        Replaces all distinct spoken trigger phrases present in the original text in a
+        single left-to-right pass (longest trigger first), without re-scanning expanded text.
+        Uses literal replacement to guarantee zero command/template injection.
         """
         if not text:
             return text, None
@@ -606,18 +616,35 @@ class PersonalizationEngine:
             reverse=True
         )
 
+        lookup: Dict[str, Tuple[str, str]] = {}
+        ordered_triggers: List[str] = []
         for item in sorted_snippets:
             trigger = item.get("trigger", "").strip()
             expansion = item.get("expansion", "")
             if not trigger or not expansion:
                 continue
+            trig_key = trigger.lower()
+            if trig_key not in lookup:
+                lookup[trig_key] = (trigger, expansion)
+                ordered_triggers.append(trigger)
 
-            pattern = r"(?i)(?<![\w\u0900-\u0D7F])" + re.escape(trigger) + r"(?![\w\u0900-\u0D7F])"
-            if re.search(pattern, text):
-                expanded_text = re.sub(pattern, lambda m: expansion, text).strip()
-                return expanded_text, trigger
+        if not ordered_triggers:
+            return text, None
 
-        return text, None
+        alternation = "|".join(re.escape(trig) for trig in ordered_triggers)
+        pattern = r"(?i)(?<![\w\u0900-\u0D7F])(?:" + alternation + r")(?![\w\u0900-\u0D7F])"
+        matched_triggers: List[str] = []
+
+        def _replace_match(match: re.Match) -> str:
+            orig_trigger, expansion = lookup[match.group(0).lower()]
+            matched_triggers.append(orig_trigger)
+            return expansion
+
+        expanded_text = re.sub(pattern, _replace_match, text)
+        if not matched_triggers:
+            return text, None
+
+        return expanded_text.strip(), matched_triggers[0]
 
     # --- IMPORT / EXPORT ---
 
@@ -670,6 +697,10 @@ _shared_personalization: Optional[PersonalizationEngine] = None
 def get_shared_personalization() -> PersonalizationEngine:
     """Returns the shared application-wide PersonalizationEngine singleton."""
     global _shared_personalization
-    if _shared_personalization is None:
+    target = _resolve_personalization_file()
+    if _shared_personalization is None or (
+        not getattr(_shared_personalization, "_explicit_storage", False)
+        and _shared_personalization.storage_path != target
+    ):
         _shared_personalization = PersonalizationEngine()
     return _shared_personalization

@@ -151,6 +151,14 @@ def test_caret_aware_context_formatting():
     print(f"[2] Start-Of-Sentence Insertion:\n    Preceding: 'This was great. '\n    Result:    '{res_start['text']}'")
     assert res_start["text"].startswith("We should go"), f"Expected uppercase 'We', got {res_start['text']}"
 
+    # 2b. A list item or table cell starts a new sentence even without a full stop
+    for marker in ("Notes:\n- ", "- ", "  * ", "\u2022 ", "> ", "# ", "1) ", "Name | ", "Plan\n12. "):
+        res_item = wi.polish("we should go", mode="polished", style="professional", preceding_text=marker)
+        assert res_item["text"].startswith("We should go"), f"After {marker!r} expected 'We', got {res_item['text']}"
+    # ...but a dash inside a sentence is still a continuation
+    res_dash = wi.polish("we should go", mode="polished", style="professional", preceding_text="I think - ")
+    assert res_dash["text"].startswith("we should go"), f"Expected lowercase after an inline dash, got {res_dash['text']}"
+
     # 3. Duplicate terminal punctuation prevention
     res_dup = wi.polish("thanks very much.", mode="polished", style="professional", following_text=".")
     print(f"[3] Duplicate Punctuation Suppression:\n    Following: '.'\n    Result:    '{res_dup['text']}'")
@@ -231,10 +239,139 @@ def test_universal_repetition_loop_suppression():
     print("[RESULT] Universal Repetition Loop Suppression PASSED 100%.")
 
 
+def test_developer_spoken_operators_and_factguard():
+    print("\n" + "=" * 65)
+    print("AUDIT TEST: SPOKEN DEVELOPER OPERATORS & FACTGUARD COMPATIBILITY")
+    print("=" * 65)
+    wi = WritingIntelligence()
+
+    cases = [
+        ("fn add x thin arrow result", "Fn add x -> result"),
+        ("items map x fat arrow x", "Items map x => x"),
+        ("snake case user count colon equals 10", "user_count := 10"),
+        ("std double colon vector", "std::vector"),
+        ("a triple equals 42", "A === 42"),
+        ("a equals equals equals 42", "A === 42"),
+        ("if status equals equals equals 200 logical and ready logical or fallback", "If status === 200 && ready || fallback"),
+        ("open https.colon slash slash example.com slash v1.", "Open https://example.com/v1."),
+        ("open https colon slash slash example.com slash Api slash V1.", "Open https://example.com/Api/V1."),
+        ("open https.colon slash slash example.com slash Api slash V1.", "Open https://example.com/Api/V1."),
+        ("status not equals 200", "Status != 200"),
+        ("token bang equals 0", "Token != 0"),
+        ("value double question mark fallback", "Value ?? fallback"),
+        ("ready double ampersand active", "Ready && active"),
+        ("cached double pipe fresh", "Cached || fresh"),
+    ]
+    for spoken, expected in cases:
+        res = wi.polish(spoken, mode="polished", style="developer")
+        assert res["text"] == expected, f"Expected {expected!r} for {spoken!r}, got {res['text']!r}"
+
+    # Terminal style keeps initial lowercase on identifiers/commands while formatting operators
+    res_term = wi.polish("x thin arrow y double pipe z", mode="polished", style="terminal")
+    assert res_term["text"] == "x -> y || z", res_term
+
+    # FactGuard must still protect other negations & numeric invariants alongside 'not equals'
+    res_fg = wi.polish("do not proceed if status not equals 404", mode="polished", style="developer")
+    assert "not" in res_fg["text"].lower() and "!= 404" in res_fg["text"], res_fg
+
+    # FactGuard veto test: dropping a critical negation manually still restores raw even with !=
+    guarded, safe, warnings = FactGuard.validate_and_guard(
+        "do not check a != 5",
+        "do check a != 5",
+    )
+    assert not safe and guarded == "do not check a != 5", (guarded, safe, warnings)
+
+    # Scoped retraction test: 'not equals->!=' must NOT exempt a separate 'not' in the same sentence
+    guarded_mixed, safe_mixed, warnings_mixed = FactGuard.validate_and_guard(
+        "do not deploy if status not equals 200",
+        "do deploy if status != 200",
+        retracted_negations=["not equals->!="],
+    )
+    assert not safe_mixed and guarded_mixed == "do not deploy if status not equals 200", (
+        guarded_mixed, safe_mixed, warnings_mixed
+    )
+
+    # Multiple 'not equals' conversions without other negations remain safe
+    res_multi = wi.polish("a not equals 1 and b not equals 2", mode="polished", style="developer")
+    assert res_multi["text"] == "A != 1 and b != 2", res_multi
+
+    # Ordinary navigation speech in developer style must NOT turn 'right arrow' into '->'
+    res_nav = wi.polish("press the right arrow key", mode="polished", style="developer")
+    assert res_nav["text"] == "Press the right arrow key", res_nav
+
+    # Strict post-hook FactGuard must veto moved negations & swapped numbers with identical counts
+    for bad_hook_out in (
+        "Order 999 units, 50.",
+        "Order 50 units, not 15.",
+        "Do not order 15 units, 50.",
+    ):
+        g_hook, ok_hook, _ = FactGuard.validate_and_guard(
+            "Order 15 units, not 50.",
+            bad_hook_out,
+            strict_post_hook=True,
+        )
+        assert not ok_hook and g_hook == "Order 15 units, not 50.", (bad_hook_out, g_hook, ok_hook)
+
+    # Non-developer styles must NOT rewrite natural English prose into code operators
+    res_prof = wi.polish("turn right arrow keys off and logical and check", mode="polished", style="professional")
+    assert "->" not in res_prof["text"] and "&&" not in res_prof["text"], res_prof
+    # Ordinary duplicate 'equals' stutters in prose must still collapse
+    res_prose_eq = wi.polish("that equals equals ten", mode="polished", style="professional")
+    assert res_prose_eq["text"] == "That equals ten.", res_prose_eq
+
+    # Spoken PascalCase and CLI 'dash dash' flag formatting in code styles
+    res_pascal = wi.polish("pascal case audio input device", mode="polished", style="developer")
+    assert res_pascal["text"] == "AudioInputDevice", res_pascal
+
+    res_dev_flag = wi.polish("git commit dash dash amend", mode="polished", style="developer")
+    assert res_dev_flag["text"] == "Git commit --amend", res_dev_flag
+
+    terminal_flag_cases = [
+        ("git commit dash dash amend", "git commit --amend"),
+        ("git commit dash dash no verify", "git commit --no-verify"),
+        ("pytest dash dash dry run and check", "pytest --dry-run and check"),
+        ("run dash dash limit 10", "run --limit 10"),
+        ("pytest dash dash verbose dash dash quiet", "pytest --verbose --quiet"),
+    ]
+    for spoken, expected in terminal_flag_cases:
+        res_t = wi.polish(spoken, mode="polished", style="terminal")
+        assert res_t["text"] == expected, f"Expected {expected!r} for {spoken!r}, got {res_t['text']!r}"
+
+    # Prose styles must still collapse accidental 'dash dash' stutters without CLI rewriting
+    # (Note: 'make' is in KNOWN_COMMANDS so _finalize_punctuation intentionally omits a trailing period.)
+    res_prose_dash = wi.polish("make a dash dash for it", mode="polished", style="professional")
+    assert res_prose_dash["text"] == "Make a dash for it", res_prose_dash
+
+    # Active-window snake_case & UPPER_SNAKE_CASE restoration with article, min-length, and URL guards
+    ctx_vocab = ["resolve_audio_input", "MAX_UPLOAD_BYTES", "a_b"]
+    res_ctx_snake = wi.polish("call resolve audio input", mode="polished", style="developer", context_vocabulary=ctx_vocab)
+    assert "resolve_audio_input" in res_ctx_snake["text"], res_ctx_snake
+
+    res_ctx_article = wi.polish("use the resolve audio input", mode="polished", style="developer", context_vocabulary=ctx_vocab)
+    assert "the resolve audio input" in res_ctx_article["text"], res_ctx_article
+
+    res_ctx_upper = wi.polish("increase max upload bytes to 25", mode="polished", style="developer", context_vocabulary=ctx_vocab)
+    assert "MAX_UPLOAD_BYTES" in res_ctx_upper["text"] and "25" in res_ctx_upper["text"], res_ctx_upper
+
+    res_ctx_short = wi.polish("check a b", mode="polished", style="developer", context_vocabulary=ctx_vocab)
+    assert "a_b" not in res_ctx_short["text"], res_ctx_short
+
+    res_ctx_url = wi.polish(
+        "open https://example.com/Resolve_Audio_Input",
+        mode="polished",
+        style="developer",
+        context_vocabulary=["ResolveAudioInput", "resolve_audio_input"],
+    )
+    assert "https://example.com/Resolve_Audio_Input" in res_ctx_url["text"], res_ctx_url
+
+    print("[RESULT] Spoken Developer Operators & FactGuard PASSED 100%.")
+
+
 if __name__ == "__main__":
     test_writing_intelligence()
     test_wispr_flow_spoken_commands()
     test_caret_aware_context_formatting()
     test_automatic_correction_detector()
     test_universal_repetition_loop_suppression()
+    test_developer_spoken_operators_and_factguard()
     sys.exit(0)

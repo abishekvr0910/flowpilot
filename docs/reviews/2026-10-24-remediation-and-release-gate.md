@@ -1,12 +1,12 @@
 # FlowPilot remediation and release gate, 24 October 2026
 
-This record follows the earlier [adversarial review](2026-10-24-master-verification.md). It tracks the staged development binary and the later fixed-source RC4 candidate separately. A general release still requires pilot evidence and a separate decision.
+This record follows an earlier adversarial review of the same day. It tracks the staged development binary and the later fixed-source RC4 candidate separately. A general release still requires pilot evidence and a separate decision.
 
 ## Verified repairs
 
 | Area | Repair | Evidence |
 | --- | --- | --- |
-| Microphone identity | Missing, unavailable, invalid, and ambiguous selections resolve to `-9999`, never PortAudio default. Stored name, host API, and channel count govern both pickers and capture. Config migration saves after closing the read handle. Deferred changes do not reopen a stream after `keep_stream_alive=False`. | `tests/test_audio_devices.py`: 20 tests; `tests/test_user_facing_fixes.py`; 37 local adversarial probes in `scratch/codex_review_20261024.py` |
+| Microphone identity | Missing, unavailable, invalid, and ambiguous selections resolve to `-9999`, never PortAudio default. Stored name, host API, and channel count govern both pickers and capture. Config migration saves after closing the read handle. Deferred changes do not reopen a stream after `keep_stream_alive=False`. | `tests/test_audio_devices.py`: 20 tests; `tests/test_user_facing_fixes.py`; 37 local adversarial probes in a local probe script |
 | Production capture | A failed microphone open raises to the user in a normal session. Synthetic capture is limited to an explicit headless or CI run. | Direct production mode stream failure test in `tests/test_audio_devices.py`; strict interactive suite |
 | Delivery observer | Requires a readable pre-dispatch baseline, measures the actual insertion delta, rejects unrelated changes and duplicates, resets timing when text disappears, and bounds slow reader calls. This is isolated benchmark tooling and has no live competitor target adapter yet. | `tests/test_delivery_observer.py`: 17 tests; adversarial probes |
 | Workspace scrolling | One application filter prevents wheel changes to closed menus, sliders, and tab headers while allowing page scroll. Repeated wheel movement at the bottom stays stable; mouse and keyboard navigation still work. | `tests/test_workspace_refresh.py` in the strict suite |

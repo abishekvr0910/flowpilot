@@ -8,10 +8,9 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 ACTIVE_DOCS = (
     "README.md", "QUICKSTART.md", "TRUST.md", "PRIVACY.md", "SECURITY.md",
-    "SUPPORT.md", "CONTRIBUTING.md", "AGENTS.md", "docs/STATUS.md",
+    "SUPPORT.md", "CONTRIBUTING.md", "docs/STATUS.md",
     "docs/scope/index.md", "docs/scope/voice.md", "docs/scope/release.md",
     "docs/research/HANDY_SOURCE_REVIEW_2026-11-14.md",
-    "engine/AGENTS.md", "ui/AGENTS.md", "tests/AGENTS.md",
 )
 
 
@@ -63,6 +62,10 @@ def check():
     for path in paths:
         if not (ROOT / path).is_file():
             errors.append(f"tests/run_all_tests.py: missing {path}")
+        elif "__main__" not in read(path):
+            # The runner executes each file directly; without a main block nothing runs
+            # and the suite reports a pass with zero tests.
+            errors.append(f"{path}: registered suite has no __main__ block, so it runs no tests")
 
     # Dated historical evidence keeps its original context. This check covers
     # maintained entry points, not deleted historical artifacts or remote URLs.

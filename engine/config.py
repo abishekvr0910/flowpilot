@@ -51,7 +51,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "hold_to_mute_enabled": False,
     "mute_hotkey": "Ctrl+Space",
     "hotkey_mode": "toggle",  # "toggle" (press to start, press to stop) or "push_to_talk"
-    "active_tone_mode": "developer",  # "verbatim", "cleaned", "developer", "casual", "email"
+    "active_tone_mode": "developer",  # one of ProfileResolver.VALID_PROFILES, e.g. "developer", "professional", "casual", "email", "verbatim"
     "auto_detect_active_app": True,
     "custom_vocabulary": [
         "Kubernetes", "GraphQL", "FastAPI", "Pydantic", "PostgreSQL",
@@ -62,15 +62,19 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "auto_stop_on_silence": False,  # Manual toggle control by default; opt-in auto-stop prevents premature cutoffs
     "silence_timeout_sec": 2.5,  # Generous conversational pause (prevents cutting off natural speech)
     "hud_style": "mascot",  # "mascot" (Cartoon companion Pilot) or "wave" (Wispr dynamic bars)
+    "overlay_theme": "none",  # Theme pack id for the word overlay; "none" keeps it off (opt-in)
     "meeting_retention_days": 0,  # 0 = keep indefinitely, or 7, 30, 90, 365 days
     "enable_local_llm": False,  # Optional local writing model for open-ended voice edits/rewrites
     "local_llm_endpoint": "http://127.0.0.1:11434",  # Strictly localhost only
     "local_llm_model": "",  # Explicit model identity required; no silent guessing
     "local_llm_timeout": 3.0,  # Strict wall-clock deadline in seconds
     "local_text_repair_enabled": False,  # Feature 30: Opt-in local SLM text repair sandbox (Spec 0004)
+    "user_transforms_enabled": False,  # Option A: disabled by default on new & upgraded profiles until explicit opt-in
+    "user_transform_timeout_sec": 3.0,  # Hard deadline covering cold worker boot, script loading & execution
     "audio_input_selection": {"mode": "default"},  # Feature 28: Persistent endpoint identity or system default
     "sound_effects_enabled": True,  # Subtle earcon chimes on dictation start/stop
     "post_roll_ms": 150,  # Push-to-talk acoustic tail buffer (0 to 300ms)
+    "idle_mic_backoff_sec": 60.0,  # Release standby pre-roll mic stream after idle timeout
     "smart_pause_during_calls": True,  # Auto-pause dictation when Zoom/Teams/Discord holds mic
     "check_for_updates": True,  # Non-intrusive update check outside of dictation
     "last_update_check_ts": 0,  # Timestamp of last update query

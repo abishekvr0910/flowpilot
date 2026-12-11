@@ -266,6 +266,204 @@ def test_installer_ships_third_party_notices():
     assert "recursesubdirs" in iss.split('Source: "..\\licenses\\*"', 1)[1].splitlines()[0]
 
 
+def _stage_fake_installer_env(folder: Path, *, write_installer_ok: bool = True):
+    """Build an isolated dist/bundle/iss tree so package_installer runs without touching repo dist/."""
+    dist_dir = folder / "dist"
+    bundle_dir = dist_dir / "FlowPilot"
+    bundle_dir.mkdir(parents=True)
+    (bundle_dir / "FlowPilot.exe").write_bytes(b"stub-exe")
+    iss_path = folder / "flowpilot_setup.iss"
+    iss_path.write_text("; stub iss", encoding="utf-8")
+
+    def fake_iscc_run(*_args, **_kwargs):
+        from engine import __version__
+        out_exe = dist_dir / f"FlowPilot-Setup-v{__version__}.exe"
+        if write_installer_ok:
+            out_exe.write_bytes(b"stub-setup-exe")
+            return subprocess.CompletedProcess([], 0, "ok", "")
+        return subprocess.CompletedProcess([], 1, "", "iscc failed")
+
+    return dist_dir, bundle_dir, iss_path, fake_iscc_run
+
+
+def test_existing_archive_rejected_before_signing():
+    with tempfile.TemporaryDirectory(prefix="flowpilot-archive-exists-") as folder:
+        root = Path(folder)
+        bundle = root / "bundle"
+        bundle.mkdir()
+        (bundle / "FlowPilot.exe").write_bytes(b"exe")
+        cert = root / "signing.pfx"
+        cert.write_bytes(b"pfx-placeholder")
+        archive = root / "existing.zip"
+        archive.write_bytes(b"keep-me")
+
+        with patch("scripts.package_windows_release.sign_executable") as sign_mock:
+            try:
+                package_main(["--bundle", str(bundle), "--archive", str(archive), "--cert", str(cert)])
+            except FileExistsError:
+                pass
+            else:
+                raise AssertionError("Expected FileExistsError when archive already exists")
+            sign_mock.assert_not_called()
+        assert archive.read_bytes() == b"keep-me"
+
+
+def _clean_signing_env(**overrides: str) -> dict[str, str]:
+    env = {
+        k: ""
+        for k in (
+            "FLOWPILOT_SIGN_PFX_PATH",
+            "FLOWPILOT_SIGN_CERT_BASE64",
+            "FLOWPILOT_SIGN_THUMBPRINT",
+            "FLOWPILOT_SIGN_PASSWORD",
+            "FLOWPILOT_SIGN_SUBJECT",
+        )
+    }
+    env.update(overrides)
+    return env
+
+
+def _run_installer_with_statuses(
+    bundle_status: str,
+    installer_status: str,
+    *,
+    sign_result: dict | None = None,
+    **env_overrides: str,
+):
+    from scripts import package_installer
+    from engine import __version__
+
+    with tempfile.TemporaryDirectory(prefix="flowpilot-inst-sig-") as folder:
+        root = Path(folder)
+        dist_dir, bundle_dir, iss_path, fake_iscc = _stage_fake_installer_env(root)
+        setup_exe = dist_dir / f"FlowPilot-Setup-v{__version__}.exe"
+        clean_env = _clean_signing_env(**env_overrides)
+
+        def status_for(path):
+            return bundle_status if Path(path).name == "FlowPilot.exe" else installer_status
+
+        sign_payload = sign_result or {"signed": True, "status": "AUTHENTICODE_SIGNED"}
+        with patch.dict(os.environ, clean_env), \
+             patch.object(package_installer, "DIST_DIR", dist_dir), \
+             patch.object(package_installer, "BUNDLE_DIR", bundle_dir), \
+             patch.object(package_installer, "ISS_PATH", iss_path), \
+             patch.object(package_installer, "find_iscc", return_value=Path("ISCC.exe")), \
+             patch.object(package_installer.subprocess, "run", side_effect=fake_iscc), \
+             patch("scripts.package_windows_release.sign_executable", return_value=sign_payload) as sign_mock, \
+             patch("scripts.package_windows_release.get_authenticode_status", side_effect=status_for):
+            try:
+                rc = package_installer.main()
+            except SystemExit as exc:
+                rc = exc.code
+            return rc, Path(str(setup_exe) + ".sha256").exists(), sign_mock
+
+
+def test_installer_honors_flowpilot_sign_subject_env():
+    rc, sidecar_exists, sign_mock = _run_installer_with_statuses(
+        "Valid",
+        "Valid",
+        FLOWPILOT_SIGN_SUBJECT="FlowPilot Test Signer",
+    )
+    assert rc == 0
+    sign_mock.assert_called_once()
+    assert sign_mock.call_args.kwargs.get("subject") == "FlowPilot Test Signer"
+    assert sidecar_exists
+
+
+def test_installer_fails_when_requested_signing_leaves_setup_unsigned():
+    rc, sidecar_exists, _ = _run_installer_with_statuses(
+        "NotSigned",
+        "NotSigned",
+        FLOWPILOT_SIGN_SUBJECT="FlowPilot Test Signer",
+    )
+    assert rc != 0
+    assert not sidecar_exists
+
+
+def test_installer_fails_when_bundled_exe_signed_but_setup_ends_up_unsigned():
+    rc, sidecar_exists, _ = _run_installer_with_statuses("Valid", "NotSigned")
+    assert rc != 0
+    assert not sidecar_exists
+
+
+def test_installer_allows_unsigned_pilot_when_no_signing_requested_and_bundle_unsigned():
+    rc, sidecar_exists, sign_mock = _run_installer_with_statuses("NotSigned", "NotSigned")
+    assert rc == 0
+    assert sidecar_exists
+    sign_mock.assert_not_called()
+
+
+def test_installer_fails_when_bundled_exe_signature_unknown():
+    for unknown_status in ("Unknown", ""):
+        rc, sidecar_exists, _ = _run_installer_with_statuses(unknown_status, "NotSigned")
+        assert rc != 0
+        assert not sidecar_exists
+
+
+def test_installer_rejects_untrusted_partial_and_unknown_signature_combinations():
+    disallowed = (
+        ("HashMismatch", "Valid", {}),
+        ("NotTrusted", "Valid", {}),
+        ("NotSigned", "Unknown", {}),
+        ("NotSigned", "", {}),
+        ("NotSigned", "HashMismatch", {}),
+        ("NotSigned", "NotTrusted", {}),
+        ("Unknown", "Valid", {}),
+        ("Valid", "HashMismatch", {}),
+        ("Valid", "Unknown", {}),
+        ("NotSigned", "Valid", {}),
+        ("NotSigned", "Valid", {"FLOWPILOT_SIGN_SUBJECT": "FlowPilot Test Signer"}),
+    )
+    for bundle_status, installer_status, env_overrides in disallowed:
+        rc, sidecar_exists, _ = _run_installer_with_statuses(
+            bundle_status,
+            installer_status,
+            **env_overrides,
+        )
+        assert rc != 0, f"Expected failure for bundle={bundle_status!r}, installer={installer_status!r}, env={env_overrides!r}"
+        assert not sidecar_exists, f"Unexpected sidecar for bundle={bundle_status!r}, installer={installer_status!r}"
+
+
+
+def test_installer_help_exits_without_compiling():
+    """`package_installer.py --help` used to ignore its arguments and run ISCC,
+    rebuilding the Setup exe from whatever bundle sat in dist/."""
+    import pytest
+    from scripts import package_installer
+
+    def refuse():
+        raise AssertionError("--help must not reach the Inno Setup compiler")
+
+    with patch.object(package_installer, "find_iscc", side_effect=refuse), \
+            redirect_stdout(io.StringIO()) as out:
+        with pytest.raises(SystemExit) as exited:
+            package_installer.main(["--help"])
+    assert exited.value.code == 0
+    assert "usage" in out.getvalue().lower()
+
+
+def test_signing_preflight_reports_missing_tools_and_certificate():
+    """The preflight must say NOT READY, with reasons, on an unprepared machine."""
+    from scripts import signing_preflight
+
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("FLOWPILOT_SIGN_")}
+    with patch.dict(os.environ, clean, clear=True), \
+            patch.object(signing_preflight, "find_signtool", return_value=None), \
+            patch.object(signing_preflight, "code_signing_certificates", return_value=[]), \
+            redirect_stdout(io.StringIO()):
+        problems = signing_preflight.check()
+        assert signing_preflight.main() == 1
+    assert any("Windows SDK" in p for p in problems)
+    assert any("FLOWPILOT_SIGN_THUMBPRINT" in p for p in problems)
+    assert any("No code-signing certificate" in p for p in problems)
+
+    with patch.dict(os.environ, {**clean, "FLOWPILOT_SIGN_THUMBPRINT": "AB CD"}, clear=True), \
+            patch.object(signing_preflight, "find_signtool", return_value=Path("signtool.exe")), \
+            patch.object(signing_preflight, "code_signing_certificates",
+                         return_value=[("ABCD", "CN=Example", "2027-01-01", True)]), \
+            redirect_stdout(io.StringIO()):
+        assert signing_preflight.check() == []
+
 if __name__ == "__main__":
     test_injector_process_detection_is_live()
     test_failed_config_write_keeps_last_good_file()
@@ -275,7 +473,16 @@ if __name__ == "__main__":
     test_fresh_profile_keeps_history_disabled()
     test_existing_profile_survives_packaged_launch()
     test_requested_signing_failure_never_creates_archive()
+    test_existing_archive_rejected_before_signing()
+    test_installer_honors_flowpilot_sign_subject_env()
+    test_installer_fails_when_requested_signing_leaves_setup_unsigned()
+    test_installer_fails_when_bundled_exe_signed_but_setup_ends_up_unsigned()
+    test_installer_allows_unsigned_pilot_when_no_signing_requested_and_bundle_unsigned()
+    test_installer_fails_when_bundled_exe_signature_unknown()
+    test_installer_rejects_untrusted_partial_and_unknown_signature_combinations()
     test_packager_help_imports_cleanly()
     test_release_notices_exist_in_a_fresh_checkout()
     test_installer_ships_third_party_notices()
+    test_installer_help_exits_without_compiling()
+    test_signing_preflight_reports_missing_tools_and_certificate()
     print("[RESULT] Release integrity regression guards PASSED.")

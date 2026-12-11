@@ -1,0 +1,58 @@
+{
+  "timestamp": "20261210-203217",
+  "clip": "private\\corpus\\en\\en-cv-007.wav",
+  "audio_route": {
+    "playback": "CABLE Input (VB-Audio Virtual Cable)",
+    "capture": "CABLE Output (VB-Audio Virtual Cable)"
+  },
+  "physical_microphone": false,
+  "frames": {
+    "perch-asleep": "20261210-203217-cat-perch-asleep.png",
+    "awake": "20261210-203217-cat-awake.png",
+    "caption-hop": "20261210-203217-cat-caption-hop.png",
+    "perch-after": "20261210-203217-cat-perch-after.png"
+  },
+  "results": [
+    {
+      "check": "cat perches asleep once the theme is on",
+      "verdict": "OBSERVED",
+      "detail": "active=corner-cat, perching=True, asleep=True, hud_visible=True, size=72x72"
+    },
+    {
+      "check": "cat wakes while speech plays",
+      "verdict": "OBSERVED",
+      "detail": "awake in 111/145 samples during playback"
+    },
+    {
+      "check": "spoken utterance reaches Notepad",
+      "verdict": "FAILED",
+      "detail": "end_state=pasted, states=['starting', 'listening', 'partial_transcript', 'stopping', 'processing', 'validating', 'formatting', 'pasted'], buffer='FlowPilot test document.'"
+    },
+    {
+      "check": "exactly one hop for the spoken utterance",
+      "verdict": "OBSERVED",
+      "detail": "on_final calls=[('fp-sess-4aa61139', True)]"
+    },
+    {
+      "check": "back on the perch after the words fade",
+      "verdict": "OBSERVED",
+      "detail": "perching=True, revealing=False"
+    },
+    {
+      "check": "silent dictation never hops",
+      "verdict": "OBSERVED",
+      "detail": "end_state=idle, states=['starting', 'listening', 'stopping', 'processing', 'idle'], on_final calls=[], text_added=''"
+    },
+    {
+      "check": "no FlowPilot window (overlay included) ever takes the foreground",
+      "verdict": "OBSERVED",
+      "detail": "samples=693, overlay=1574668, own_pid_transitions=[]"
+    },
+    {
+      "check": "Notepad holds the foreground for the whole run",
+      "verdict": "OBSERVED",
+      "detail": "notepad=1117068, transitions(ms,hwnd,pid,exe)=[(2078, 1117068, 14900, 'Notepad.exe')]"
+    }
+  ],
+  "desktop_screenshot": "not kept (captures the operator's desktop; public repo)"
+}

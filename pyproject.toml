@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flowpilot"
-version = "3.2.2"
+version = "3.2.3"
 description = "High-performance, zero-cloud-egress offline voice dictation assistant for Windows"
 readme = "README.md"
 license = { text = "MIT" }
@@ -27,6 +27,8 @@ dependencies = [
     "faster-whisper>=1.1.0",
     "av>=12.0.0",
     "onnxruntime>=1.16.0",
+    "transcribe-cpp==0.6.0",
+    "transcribe-cpp-native==0.6.0; sys_platform == 'win32'",
     "sounddevice>=0.4.6",
     "soundfile>=0.12.1",
     "numpy>=1.24.0",

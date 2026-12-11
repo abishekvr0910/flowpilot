@@ -57,7 +57,10 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"[Server] Hotkey listener notice: {e}")
     print("[Server] Engine server started on http://127.0.0.1:8765")
-    yield
+    try:
+        yield
+    finally:
+        orchestrator.stop()
 
 app = FastAPI(title="FlowPilot Engine API", lifespan=lifespan)
 
@@ -101,7 +104,9 @@ async def api_status():
         "is_recording": orchestrator.recorder.is_recording,
         "is_muted": bool(getattr(orchestrator.recorder, "is_recording", False)
                           and getattr(orchestrator.recorder, "is_muted", False)),
-        "active_profile": orchestrator.config.get("profile", "developer"),
+        "active_profile": orchestrator.config.get("active_tone_mode", "developer"),
+        "language": orchestrator.config.get("language", "en"),
+        "save_history_text": bool(orchestrator.config.get("save_history_text", False)),
         "model": orchestrator.config.get("local_model_size", "base")
     }
 
@@ -155,6 +160,11 @@ async def get_config():
 async def set_config(new_config: Dict[str, Any]):
     if OBSOLETE_CLOUD_KEYS.intersection(new_config) or new_config.get("engine_mode", "local") != "local":
         raise HTTPException(status_code=422, detail="Cloud speech settings are unsupported. Use local mode.")
+    if "active_tone_mode" in new_config:
+        from engine.context_processor import ProfileResolver
+        requested_mode = str(new_config["active_tone_mode"]).strip().lower()
+        if requested_mode not in ProfileResolver.VALID_PROFILES:
+            raise HTTPException(status_code=422, detail=f"Unsupported tone mode: {new_config['active_tone_mode']!r}")
     if not orchestrator.update_config(new_config):
         raise HTTPException(status_code=500, detail="Configuration could not be saved.")
     return {"status": "success", "config": redact_sensitive_config(orchestrator.config)}
@@ -245,11 +255,12 @@ async def openai_compatible_transcribe(
             raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
 
         vocab = [prompt] if prompt else None
-        res = orchestrator.stt.transcribe(audio_bytes, custom_vocabulary=vocab)
+        res = orchestrator.stt.transcribe(audio_bytes, language=language, custom_vocabulary=vocab)
         raw_text = res.get("text", "")
 
         # Polish text according to active context processor
-        final_text = orchestrator.processor.process(raw_text) if raw_text else ""
+        effective_lang = language or res.get("detected_language") or orchestrator.config.get("language", "en")
+        final_text = orchestrator.processor.process(raw_text, language=effective_lang) if raw_text else ""
 
         fmt = (response_format or "json").lower()
         if fmt == "text":

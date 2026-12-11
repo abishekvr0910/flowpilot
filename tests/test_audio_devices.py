@@ -352,6 +352,7 @@ class TestAudioInputSafetyIntegration(unittest.TestCase):
         import json
         orch = self.make_orchestrator({"audio_input_selection": {"mode": "default"}})
         self.assertTrue(orch.update_config({"audio_device_index": 12}))
+        orch._device_switch_thread.join(5.0)  # device switches run off the Settings thread
         saved = json.loads((self.profile / "config.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["audio_input_selection"], orch.config["audio_input_selection"])
         self.assertEqual(saved["audio_input_selection"]["max_channels"], 2)
@@ -425,10 +426,12 @@ class TestAudioInputSafetyIntegration(unittest.TestCase):
         orch.recorder.is_recording = True
         self.assertTrue(orch.update_config({"audio_input_selection": {
             "mode": "endpoint", "name": "Headset", "host_api": "Windows WASAPI", "max_channels": 2}}))
+        orch._device_switch_thread.join(5.0)  # device switches run off the Settings thread
         self.assertTrue(orch.recorder._device_change_pending)
         self.assertEqual(orch.recorder._pending_device, 12)
         self.assertTrue(orch.update_config({"audio_input_selection": {
             "mode": "endpoint", "name": "Headset", "host_api": "Windows WASAPI", "max_channels": 1}}))
+        orch._device_switch_thread.join(5.0)
         self.assertFalse(orch.recorder._device_change_pending)
         self.assertIsNone(orch.recorder._pending_device)
         self.assertEqual(orch.recorder.device, 4)

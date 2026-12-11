@@ -635,5 +635,40 @@
     "license_expression": "Apache-2.0",
     "notice_file": "licenses/python/yarl-1.22.0/NOTICE",
     "sha256": "56d6ac6c8105c0a51304c21db060e361af9a8ea0af9a75c239c28b5d13693838"
+  },
+  {
+    "package": "transcribe-cpp",
+    "version": "0.6.0",
+    "license_expression": "MIT",
+    "notice_file": "licenses/python/transcribe-cpp-0.6.0/LICENSE",
+    "sha256": "86a53633b56f6b029d3cb42158bcc7aac0cdff898aceb13e83b93e368bbc4ac6"
+  },
+  {
+    "package": "transcribe-cpp-native",
+    "version": "0.6.0",
+    "license_expression": "MIT",
+    "notice_file": "licenses/python/transcribe-cpp-native-0.6.0/ggml-LICENSE",
+    "sha256": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285"
+  },
+  {
+    "package": "transcribe-cpp-native",
+    "version": "0.6.0",
+    "license_expression": "MIT",
+    "notice_file": "licenses/python/transcribe-cpp-native-0.6.0/LICENSE",
+    "sha256": "acef7d1711847656cdeb0007784dbe19bd7fd069767b0b38bd62714c6a8f3159"
+  },
+  {
+    "package": "transcribe-cpp-native",
+    "version": "0.6.0",
+    "license_expression": "MIT",
+    "notice_file": "licenses/python/transcribe-cpp-native-0.6.0/miniz-LICENSE",
+    "sha256": "0115478d567121238cf6cc1c0c361926cf07a49d9e4c9e66da97fac6a01646b3"
+  },
+  {
+    "package": "transcribe-cpp-native",
+    "version": "0.6.0",
+    "license_expression": "MIT",
+    "notice_file": "licenses/python/transcribe-cpp-native-0.6.0/silero_vad-LICENSE",
+    "sha256": "9cb98d261a9f2dfd347ee43b314343c68fe063ecc7f31514e24b248b1be727c6"
   }
 ]

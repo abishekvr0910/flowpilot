@@ -17,6 +17,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
+from engine.config import get_config_dir
+
 try:
     import sounddevice as sd
     import soundfile as sf
@@ -24,26 +26,29 @@ try:
 except Exception:
     HAS_AUDIO = False
 
-HISTORY_DIR = Path.home() / ".flowpilot" / "history"
+_INITIAL_HISTORY_DIR = get_config_dir() / "history"
+HISTORY_DIR = _INITIAL_HISTORY_DIR
 AUDIO_DIR = HISTORY_DIR / "audio"
 HISTORY_FILE = HISTORY_DIR / "history_vault.json"
+
+
+def _resolve_history_dir(storage_dir: Optional[Path] = None) -> Path:
+    if storage_dir is not None:
+        return Path(storage_dir)
+    if HISTORY_DIR != _INITIAL_HISTORY_DIR:
+        return Path(HISTORY_DIR)
+    return get_config_dir() / "history"
+
 
 class HistoryVaultEngine:
     _lock = threading.RLock()
 
     def __init__(self, storage_dir: Optional[Path] = None):
-        if storage_dir is not None:
-            self.history_dir = Path(storage_dir)
-            self.audio_dir = self.history_dir / "audio"
-            self.history_file = self.history_dir / "history_vault.json"
-        elif os.environ.get("FLOWPILOT_CONFIG_DIR"):
-            self.history_dir = Path(os.environ["FLOWPILOT_CONFIG_DIR"]) / "history"
-            self.audio_dir = self.history_dir / "audio"
-            self.history_file = self.history_dir / "history_vault.json"
-        else:
-            self.history_dir = HISTORY_DIR
-            self.audio_dir = AUDIO_DIR
-            self.history_file = HISTORY_FILE
+        self._explicit_storage = storage_dir is not None
+        resolved_dir = _resolve_history_dir(storage_dir)
+        self.history_dir = resolved_dir
+        self.audio_dir = resolved_dir / "audio"
+        self.history_file = resolved_dir / "history_vault.json"
 
         self._entries: List[Dict[str, Any]] = []
         self._current_player = None
@@ -314,6 +319,10 @@ _vault_instance: Optional[HistoryVaultEngine] = None
 
 def get_history_vault() -> HistoryVaultEngine:
     global _vault_instance
-    if _vault_instance is None:
+    target = _resolve_history_dir()
+    if _vault_instance is None or (
+        not getattr(_vault_instance, "_explicit_storage", False)
+        and _vault_instance.history_dir != target
+    ):
         _vault_instance = HistoryVaultEngine()
     return _vault_instance

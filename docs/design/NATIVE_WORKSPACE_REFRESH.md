@@ -1,12 +1,12 @@
 # Native workspace refresh
 
-Status: implemented in source; focused verification passed (Codex UI track).
+Status: implemented in source; focused verification passed.
 
 ## Scope and ownership
 
 Refresh the native PySide6 Home, Companion Studio and Settings experience. Preserve
-existing engine, hotkey, clipboard, renderer and storage contracts. Gemini owns the
-physical desktop test corrections; this track must not edit those test files.
+existing engine, hotkey, clipboard, renderer and storage contracts. The physical
+desktop test corrections are a separate change; this one must not edit those test files.
 No release build, commit, push, cloud service or new runtime dependency is required.
 
 ## Design
@@ -30,7 +30,7 @@ because a configuration value exists. Clearly label simulated companion states.
 - Render the three views at normal and small supported window sizes in an isolated
   profile. Check readable text, scrolling, keyboard focus and no clipped actions.
 - Run focused UI/behavior tests; record the broader gate honestly, without forcing
-  physical desktop tests or changing Gemini's work.
+  physical desktop tests or changing the separate test corrections.
 
 ## Implementation
 

@@ -16,6 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -167,6 +168,107 @@ class TestWisprLeapfrogUpgrades(unittest.TestCase):
         self.assertEqual(res_fast["text"], "clause_1")
         self.assertEqual(stub.calls, calls_before)
 
+        # A clipped-off word can reverse the meaning of the whole utterance.
+        for ending in (clause2[:1600], clause2 * 0.06):
+            recording = np.concatenate([combined[:cp["split_sample"]], ending])
+            with patch.object(stub, "transcribe", return_value={"text": "do not"}) as decode:
+                result = stub.transcribe_with_checkpoint(recording, cp, language="en")
+                self.assertEqual(result["text"], "do not")
+                self.assertIs(decode.call_args.args[0], recording)
+
+        with patch.object(stub, "transcribe", return_value={"text": "whole sentence"}) as decode:
+            result = stub.transcribe_with_checkpoint(combined, {**cp, "prefix_text": ""}, language="en")
+            self.assertEqual(result["text"], "whole sentence")
+            self.assertIs(decode.call_args.args[0], combined)
+
+    def test_short_dictation_finalizes_with_a_full_decode(self):
+        """Measured 2026-12-10 on the 10-clip EN corpus x 3 lead-ins (base, CPU):
+        checkpoint + tail averaged 20.6% WER vs 13.8% for one full decode, at the
+        same stop-time cost (702 vs 697 ms p50), because Whisper encodes a fixed
+        30 s window either way. The checkpoint may only finalize longer audio.
+        """
+        from engine.orchestrator import SINGLE_WINDOW_SEC, should_finalize_with_checkpoint
+
+        sr = 16000
+        cp = {"split_sample": sr, "prefix_text": "hello", "task": "transcribe"}
+        short = np.zeros(int(6 * sr), dtype=np.float32)
+        at_window = np.zeros(int(SINGLE_WINDOW_SEC * sr), dtype=np.float32)
+        long = np.zeros(int((SINGLE_WINDOW_SEC + 5) * sr), dtype=np.float32)
+
+        self.assertFalse(should_finalize_with_checkpoint(cp, short))
+        self.assertFalse(should_finalize_with_checkpoint(cp, at_window))
+        self.assertTrue(should_finalize_with_checkpoint(cp, long))
+        self.assertFalse(should_finalize_with_checkpoint(None, long))
+        self.assertFalse(should_finalize_with_checkpoint(cp, b"RIFF....WAVE"))
+
+    def test_predecoding_starts_early_to_keep_the_gpu_warm(self):
+        """Pre-decodes during recording keep a laptop GPU out of its idle clock state.
+        Measured 2026-12-11 (RTX 3050): base decodes in 73-106 ms back to back but 237-378 ms
+        after 6 s idle; delaying pre-decoding to 20 s doubled the packaged default's
+        stop-to-text p50 (275 -> 515 ms). Pre-decoding starts once a few seconds are recorded.
+        """
+        from engine.orchestrator import PREFIX_PREDECODE_MIN_SEC, should_predecode
+
+        self.assertLessEqual(PREFIX_PREDECODE_MIN_SEC, 3.0)
+        self.assertFalse(should_predecode(1.0))
+        self.assertTrue(should_predecode(3.0))
+        self.assertTrue(should_predecode(45.0))
+
+    def test_prompt_glossary_echo_is_removed(self):
+        """large-v3-turbo sometimes continues the prompt instead of transcribing: with the
+        default developer vocabulary it delivered "glossary, GraphQL, It's not a ghost..."
+        (2 of 2 source runs on en-cv-009, 2026-12-11). Only an echo that starts with the
+        prompt's own label is removed; dictation that starts with a term is kept."""
+        from engine.stt_engine import strip_glossary_echo
+
+        prompt = ("Standard English with proper capitalization, technical terminology, and clean "
+                  "punctuation. Glossary: Kubernetes, GraphQL, FastAPI, Docker.")
+        self.assertEqual(strip_glossary_echo("glossary, GraphQL, It's not a ghost, it was probably a hologram.", prompt),
+                         "It's not a ghost, it was probably a hologram.")
+        self.assertEqual(strip_glossary_echo("Glossary: Kubernetes, GraphQL. The deploy failed.", prompt),
+                         "The deploy failed.")
+        self.assertEqual(strip_glossary_echo("Glossary: Kubernetes, GraphQL, FastAPI, Docker.", prompt), "")
+        technical = "Clean punctuation. Technical glossary & proper nouns: Kubernetes, GraphQL."
+        self.assertEqual(strip_glossary_echo("Technical glossary, Kubernetes, ship it today.", technical),
+                         "ship it today.")
+        # Real dictation is never touched.
+        for spoken in ("GraphQL is great.", "Kubernetes, GraphQL and Docker are in our stack.",
+                       "The glossary needs a GraphQL entry.", "It's not a ghost."):
+            self.assertEqual(strip_glossary_echo(spoken, prompt), spoken)
+        # Without a glossary in the prompt there is nothing to echo.
+        self.assertEqual(strip_glossary_echo("Glossary, GraphQL, hello.", "Standard English."),
+                         "Glossary, GraphQL, hello.")
+
+    def test_checkpoint_never_decodes_leading_silence(self):
+        """A late start must not checkpoint silence: Whisper turns it into words.
+
+        Measured on en-cv-007 with >= 1 s of leading silence: the pause split
+        landed inside the silence, the 0%-voiced prefix decoded as "Okay." or
+        "The", and that word was prepended to the delivered dictation.
+        """
+        sr = 16000
+        t = np.arange(int(1.4 * sr), dtype=np.float32) / sr
+        speech = (0.10 * np.sin(2.0 * np.pi * 220.0 * t)).astype(np.float32)
+        click = np.zeros(int(0.10 * sr), dtype=np.float32) + 0.2
+
+        class _RecordingSTT(STTEngine):
+            def __init__(self):
+                self.config = {"language": "en"}
+                self.decoded = []
+
+            def transcribe(self, audio_data, **kwargs):
+                self.decoded.append(len(audio_data))
+                return {"text": "Okay.", "detected_language": "en", "engine": "stub"}
+
+        late_start = np.concatenate([np.zeros(int(2.6 * sr), dtype=np.float32), speech])
+        clicked = np.concatenate([np.zeros(int(1.2 * sr), dtype=np.float32), click,
+                                  np.zeros(int(1.3 * sr), dtype=np.float32), speech])
+        for label, audio in (("leading silence", late_start), ("silence plus a click", clicked)):
+            stub = _RecordingSTT()
+            self.assertIsNotNone(STTEngine.find_pause_split_sample(audio), label)
+            self.assertIsNone(stub.build_pause_prefix_checkpoint(audio, language="en"), label)
+            self.assertEqual(stub.decoded, [], f"{label}: silence must not be decoded")
+
     def test_context_symbol_harvesting_privacy_and_multilingual_correction(self):
         # 1. Privacy refusal on password managers & private browsing
         pw_vocab = WindowInspector.extract_context_vocabulary(
@@ -238,34 +340,56 @@ class TestWisprLeapfrogUpgrades(unittest.TestCase):
         self.assertIn("10 kopii", out_pl_num.lower())
 
     def test_user_transforms_and_clipboard_privacy(self):
-        # 1. User-scriptable transform integration in ~/.flowpilot/transforms.py
+        # 1. Option A default: user scripts stay off until explicitly enabled,
+        # strictly isolated inside a dedicated disposable directory for this test.
         from engine.config import get_config_dir
         from engine.user_transforms import UserTransformManager
-        UserTransformManager._instance = None
 
-        transforms_file = get_config_dir() / "transforms.py"
         script = (
             "def transform_jira_issue(text, context=None):\n"
             "    import re\n"
             "    return re.sub(r'\\bissue\\s+(\\d+)\\b', r'FLOW-\\1', text, flags=re.IGNORECASE)\n"
         )
-        transforms_file.write_text(script, encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="fp_leapfrog_hooks_") as hook_dir:
+            hook_cfg_dir = Path(hook_dir)
+            with patch.dict(
+                os.environ,
+                {
+                    "FLOWPILOT_CONFIG_DIR": str(hook_cfg_dir),
+                    "FLOWPILOT_CONFIG_FILE": str(hook_cfg_dir / "config.json"),
+                },
+            ):
+                UserTransformManager._shutdown_singleton()
+                UserTransformManager._instance = None
+                transforms_file = get_config_dir() / "transforms.py"
+                transforms_file.write_text(script, encoding="utf-8")
+                try:
+                    proc_default_off = ContextProcessor({"active_tone_mode": "general"})
+                    res_off = proc_default_off.process(
+                        "please review issue 4099 immediately",
+                        {"title": "Slack", "process_name": "slack.exe"},
+                    )
+                    self.assertNotIn("FLOW-4099", res_off)
 
-        proc = ContextProcessor({"active_tone_mode": "general"})
-        res = proc.process("please review issue 4099 immediately", {"title": "Slack", "process_name": "slack.exe"})
-        self.assertIn("FLOW-4099", res)
+                    proc_opted_in = ContextProcessor({"active_tone_mode": "general", "user_transforms_enabled": True})
+                    res_on = proc_opted_in.process(
+                        "please review issue 4099 immediately",
+                        {"title": "Slack", "process_name": "slack.exe"},
+                    )
+                    self.assertIn("FLOW-4099", res_on)
+                finally:
+                    transforms_file.unlink(missing_ok=True)
+                    UserTransformManager._shutdown_singleton()
+                    UserTransformManager._instance = None
 
-        # Clean up transforms file so it doesn't affect subsequent tests
-        try:
-            transforms_file.unlink(missing_ok=True)
-            UserTransformManager._instance = None
-        except Exception:
-            pass
-
-        # 2. Windows clipboard exclusion flags for privacy (zero history/cloud retention)
-        from engine.text_injector import TextInjector
-        # Must execute cleanly on Windows without raising exceptions
-        TextInjector._exclude_clipboard_from_history_and_cloud()
+        # 2. Windows clipboard exclusion flags for privacy (zero history/cloud retention).
+        # The markers travel with every dictation write; checked without touching the clipboard.
+        from engine.clipboard_snapshot import EXCLUSION_MARKERS
+        self.assertEqual(dict(EXCLUSION_MARKERS), {
+            "ExcludeClipboardContentFromMonitorProcessing": 1,
+            "CanIncludeInClipboardHistory": 0,
+            "CanUploadToCloudClipboard": 0,
+        })
 
     def test_long_prompt_and_duration_sequence_overflow_resilience(self):
         # Verify that an oversized prompt (>200 tokens) combined with audio never triggers

@@ -38,6 +38,8 @@ python -c "from faster_whisper import WhisperModel; WhisperModel('base', device=
 python desktop_app.py
 ```
 
+Two optional models are chosen in Settings. `parakeet-en` (English only; NVIDIA Parakeet Unified EN, 731 MB) is downloaded from a pinned revision and checked by SHA-256; it runs on any GPU through Vulkan, or on the CPU. Accuracy mode (`large-v3-turbo`) needs an NVIDIA GPU with the CUDA 12 cuBLAS and cuDNN 9 runtime.
+
 If you select a different model, provision that model separately. For a disconnected deployment, prepare weights on a connected machine and transfer a complete model directory/cache through your normal approved process. Do not assume an empty Hugging Face cache folder contains model weights.
 
 The supported release target is Windows 10/11 x64. macOS/Linux adapters are experimental source code; iOS/iPadOS and Android are unsupported. See the [platform support table](README.md#platform-support).

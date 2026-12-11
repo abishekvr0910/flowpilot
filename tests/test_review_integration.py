@@ -104,9 +104,11 @@ class EvaluationSafetyTests(unittest.TestCase):
             with patch("benchmarks.run_real_voice_eval.STTEngine") as loader, patch(
                     "benchmarks.run_real_voice_eval.ContextProcessor") as processor:
                 loader.return_value.transcribe.return_value = {"text": "hello planet"}
-                processor.return_value.process.return_value = "Hello planet."
-                report = run_evaluation(root / "manifest.json", output_report=root / "report.json")
+                processor.return_value.process.return_value = "Hello world."
+                report = run_evaluation(root / "manifest.json", output_report=root / "report.json", beam_size=5)
                 self.assertEqual(report["languages"]["en"]["avg_wer"], 0.5)
+                self.assertEqual(report["languages"]["en"]["avg_written_wer"], 0.0)
+                self.assertEqual(loader.call_args.args[0]["beam_size"], 5)
                 self.assertEqual(report["evaluated_items"], 1)
                 loader.return_value.transcribe.assert_called_once()
                 self.assertNotIn("hypothesis", json.loads((root / "report.json").read_text())["trials"][0])

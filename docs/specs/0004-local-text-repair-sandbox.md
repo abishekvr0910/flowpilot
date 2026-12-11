@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-26 (Updated 2026-10-27 with Hardened `SpanDiffEditor`, Gold-Output, Edge-Case & 50-Clip Real-Speech Audit)
 **Status:** Evaluated in Sandbox (`feature/local-slm-repair-sandbox`)
-**Audience:** FlowPilot maintainers, Codex, Gemini
+**Audience:** FlowPilot maintainers
 **Baseline:** commit `54e7c5c` (`v3.1.0-RC9`)
 **Scope Item:** Feature 30 (Local Text Repair and Bounded Infilling)
 **Branch:** `feature/local-slm-repair-sandbox`

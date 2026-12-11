@@ -32,7 +32,7 @@ class TestUserFacingFixes(unittest.TestCase):
         self.personalization = get_shared_personalization()
 
     def test_microphone_selection_updates_recorder_device(self):
-        """Verify that updating audio_device_index in config immediately updates AudioRecorder device."""
+        """Verify that updating audio_device_index switches the AudioRecorder device (off the Settings thread)."""
         created_streams = []
         def fake_input_stream(**kwargs):
             m = MagicMock()
@@ -58,6 +58,7 @@ class TestUserFacingFixes(unittest.TestCase):
 
             # Change device to test index 4 (uses real set_device and real warmup_stream)
             orch.update_config({"audio_device_index": 4})
+            orch._device_switch_thread.join(5.0)
             self.assertEqual(orch.recorder.device, 4)
             created_streams[0].abort.assert_called()
             created_streams[0].close.assert_called()
@@ -67,6 +68,7 @@ class TestUserFacingFixes(unittest.TestCase):
 
             # Change device back to default (None)
             orch.update_config({"audio_device_index": None})
+            orch._device_switch_thread.join(5.0)
             self.assertIsNone(orch.recorder.device)
             created_streams[1].abort.assert_called()
             created_streams[1].close.assert_called()

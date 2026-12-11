@@ -14,6 +14,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
+from engine.config import get_config_dir
+
 MAX_OBSERVATIONS = 300
 OBSERVATION_RETENTION_DAYS = 30
 CONSENSUS_DAYS_REQUIRED = 3
@@ -35,12 +37,11 @@ class PreferenceLearningEngine:
     _lock = threading.RLock()
 
     def __init__(self, storage_dir: Optional[Path] = None):
+        self._explicit_storage = storage_dir is not None
         if storage_dir is not None:
             self.storage_dir = Path(storage_dir)
-        elif os.environ.get("FLOWPILOT_CONFIG_DIR"):
-            self.storage_dir = Path(os.environ["FLOWPILOT_CONFIG_DIR"])
         else:
-            self.storage_dir = Path.home() / ".flowpilot"
+            self.storage_dir = get_config_dir()
 
         self.storage_file = self.storage_dir / "learning.json"
         self._data: Dict[str, Any] = {}
@@ -273,6 +274,10 @@ _learning_instance: Optional[PreferenceLearningEngine] = None
 
 def get_learning_engine() -> PreferenceLearningEngine:
     global _learning_instance
-    if _learning_instance is None:
+    target = get_config_dir()
+    if _learning_instance is None or (
+        not getattr(_learning_instance, "_explicit_storage", False)
+        and _learning_instance.storage_dir != target
+    ):
         _learning_instance = PreferenceLearningEngine()
     return _learning_instance

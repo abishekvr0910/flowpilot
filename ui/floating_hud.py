@@ -46,6 +46,34 @@ except Exception:
     except Exception:
         ps = None
 
+# Accessible state names; "Recording" is reported only after audio is flowing.
+_HUD_STATE_NAMES = {
+    "idle": "Idle",
+    "starting": "Opening microphone, wait",
+    "starting_recording": "Opening microphone, wait",
+    "listening": "Recording",
+    "recording": "Recording",
+    "stopping": "Processing",
+    "processing": "Processing",
+    "transcribing": "Processing",
+    "validating": "Processing",
+    "formatting": "Processing",
+    "pasted": "Inserted",
+    "success": "Inserted",
+    "unverified": "Sent, unverified",
+    "error": "Error",
+    "cancelled": "Cancelled",
+}
+
+# Visible text badges drawn inside the HUD (it never takes focus), so the cue works with
+# chimes off. They must fit the narrowest normal style, the 68 px Signal pill.
+_OPENING_STATES = ("starting", "starting_recording")
+_RECORDING_STATES = ("listening", "recording")
+OPENING_BADGE = "Opening…"
+RECORDING_BADGE = "Recording"
+OPENING_BADGE_MAX_MS = 10000   # cleared earlier by the next state
+RECORDING_BADGE_MS = 1500      # then the recording animation carries the cue
+
 
 class FloatingHUD(QWidget):
     """
@@ -67,6 +95,8 @@ class FloatingHUD(QWidget):
         super().__init__(parent)
         self._current_state = "idle"
         self._presentation_style = "normal"
+        self._toast_message: Optional[str] = None
+        self._toast_timer: Optional[QTimer] = None
         self._edge_original_pos = None
         self._audio_level = 0.0
         self._is_muted = False
@@ -220,8 +250,11 @@ class FloatingHUD(QWidget):
 
     def show_toast(self, message: str, duration_ms: int = 3500):
         """Displays non-intrusive HUD toast without stealing window focus."""
-        self._toast_message = message
         self.setToolTip(f"📋 {message}")
+        self._set_toast(message, duration_ms)
+
+    def _set_toast(self, message: str, duration_ms: int) -> None:
+        self._toast_message = message
         if self._toast_timer is None:
             self._toast_timer = QTimer(self)
             self._toast_timer.setSingleShot(True)
@@ -232,6 +265,20 @@ class FloatingHUD(QWidget):
     def _clear_toast(self):
         self._toast_message = None
         self.update()
+
+    def _update_state_badge(self, old_state: str, st: str) -> None:
+        """Show "Opening…" while the microphone opens and "Recording" once audio flows."""
+        if self._presentation_style == "edge":
+            return  # the 14 px edge line has no room for text; its animation is the cue
+        if st in _OPENING_STATES:
+            self._set_toast(OPENING_BADGE, OPENING_BADGE_MAX_MS)
+        elif st in _RECORDING_STATES:
+            if old_state not in _RECORDING_STATES:
+                self._set_toast(RECORDING_BADGE, RECORDING_BADGE_MS)
+        elif self._toast_message in (OPENING_BADGE, RECORDING_BADGE):
+            if self._toast_timer is not None:
+                self._toast_timer.stop()
+            self._clear_toast()
 
     def update_state(self, state: str, extra: Optional[Dict[str, Any]] = None):
         extra = extra or {}
@@ -250,6 +297,15 @@ class FloatingHUD(QWidget):
 
         if (st in ("pasted", "success") and not extra.get("injection_confirmed", True)) or st in ("unverified", "sent_unverified"):
             st = "unverified"
+
+        # Name the state for screen readers and observers. "Recording" is only shown once
+        # the orchestrator reports audio flowing; while the microphone opens, say so.
+        hud_name = _HUD_STATE_NAMES.get(st)
+        if hud_name:
+            self.setWindowTitle(f"FlowPilot: {hud_name}")
+            self.setAccessibleName(f"FlowPilot: {hud_name}")
+        if st in ("starting", "starting_recording"):
+            self.setToolTip("Opening the microphone — start speaking when Recording appears")
 
         if st in ("listening", "recording"):
             self._is_muted = bool(extra.get("is_muted", False))
@@ -280,6 +336,7 @@ class FloatingHUD(QWidget):
         if CompanionRenderer.normalize_state(old_state) != CompanionRenderer.normalize_state(st):
             self._state_timer.restart()
         self._current_state = st
+        self._update_state_badge(old_state, st)
 
         if self._current_state in ("listening", "recording"):
             self.level_bar.setValue(0)
@@ -355,8 +412,8 @@ class FloatingHUD(QWidget):
         elif self._visual_style in ("kitty", "dog", "fox", "dino", "ghost", "bunny", "pikachu", "charmander", "gengar", "eevee"):
             if self._cat_frame != prev_frame or self._is_blinking != prev_blinking or self._audio_level > 0.01 or prev_audio > 0.01:
                 needs_update = True
-        elif getattr(self, "_toast_message", None) or getattr(self, "_toast_timer", None):
-            needs_update = True
+        elif self._toast_message:
+            needs_update = True  # an expiring toast repaints itself when it clears
         else:
             if self._visual_style in ("pilot", "mascot"):
                 elapsed_ms = self._elapsed_timer.elapsed() if hasattr(self, "_elapsed_timer") else (self._tick * 150.0)
@@ -637,7 +694,7 @@ class FloatingHUD(QWidget):
         toast_text = self._toast_message
         font = QFont("Segoe UI", 8, QFont.Bold)
         p.setFont(font)
-        fm = QFontMetrics(font)
+        fm = p.fontMetrics()
         text_w = min(float(w - 4), float(fm.horizontalAdvance(toast_text) + 14))
         toast_rect = QRectF((w - text_w) / 2.0, max(2.0, float(h - 22)), text_w, 20.0)
         p.setBrush(QColor(17, 24, 39, 235))

@@ -1,8 +1,120 @@
 # FlowPilot release artifact manifest
 
-Publication status checked 2026-11-14. The latest published application release is [v3.1.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.1.3). Its installer SHA-256 is `8930e37fdcf55854aaf22fa9885f43779219ddb379bbb7798e7a498125c3632e`; its ZIP SHA-256 is `4a17a2cec7494c1ac2d1aade42f4580666f89c12dcbf1f95abf40950ab8180c3`. Both are unsigned according to their release notes.
+Publication status checked 2026-12-11. The latest published application release is [v3.2.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.3), built from the app code at `d85d0be` (first record below). Its installer SHA-256 is `e2d945cfa282a32b3f1817c2835f0812bf5c89dfc7b243f96211163c73cde3d2`; its ZIP SHA-256 is `58fc3379a1448c66c0bbbd15f1a6cb6a0972be14f2851ffe27709658438ae3c8`. Both are unsigned.
 
-The 3.2.x entries below are prior local build records, not published GitHub releases. Their stated hashes and test counts have not been revalidated by this cleanup. Do not attribute later source changes to those binary bytes. See [current status](../STATUS.md).
+The first 3.2.3 record below is the published build. The other 3.2.x entries are local build records whose bytes were not published. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
+
+## Local build record: v3.2.3, Windows x64 (installed 2026-12-11 rebuild at `d85d0be`)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source | `feat/v323-runtime-fixes-and-release` at `d85d0be`: `36e2b05` plus a Parakeet warm-up at load and whole-process-tree memory in the paired runner |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`305,968,474` bytes) |
+| Portable ZIP SHA-256 | `58FC3379A1448C66C0BBBD15F1A6CB6A0972BE14F2851FFE27709658438AE3C8` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`237,963,885` bytes / `226.94 MB`). The first installer run was stopped by low system memory; it was rebuilt from the same app bundle and the partial file deleted. |
+| Installer SHA-256 | `E2D945CFA282A32B3F1817C2835F0812BF5C89DFC7B243F96211163C73CDE3D2` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,829,953` bytes) |
+| Packaged EXE SHA-256 | `080C4DDA202AFB57B4A9A94D8D996865805A707BB32691C666B60454D84D192D` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`). See [code signing](CODE_SIGNING.md). |
+| Observed verification | Frozen self-test passed. Interactive `--require-all` desktop gate at `d85d0be`: **`88 total, 88 passed, 0 skipped, 0 failed`** (`204.25s`). Installed silently (exit 0); the installed exe hash matches. Live check with these bytes on `parakeet-en`: 3/3 delivered, 227/98/161 ms stop to text. With the owner's config the installed app loads transcribe.cpp on Vulkan (352 MB working set, no CUDA libraries). |
+| Still open | Wispr Flow head-to-head (Wispr's saved microphone is still the headset), code signing, PR approval. The 7-app check passed by hand (owner sign-off, [ledger](../testing/SEVEN_APP_CHECK_v3.2.3.md)). |
+
+## Local build record: v3.2.3, Windows x64 (superseded 2026-12-11 rebuild at `36e2b05`, installed until `d85d0be`)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source | `feat/v323-runtime-fixes-and-release` at `36e2b05`: Parakeet English (`parakeet-en`, transcribe.cpp on Vulkan, decoding while you speak), post-roll only while speech continues, Settings `small`/`tiny` fix |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`305,967,636` bytes) |
+| Portable ZIP SHA-256 | `6F97D1A18D988463281F3D801C97B61B611781D10F344838824F3AE870DF9D7A` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`237,947,325` bytes / `226.92 MB`) |
+| Installer SHA-256 | `7212066214B73F6DDDF070BE93B3A09D19132D86D70C24B34A0D03FD3D2E410A` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,829,128` bytes) |
+| Packaged EXE SHA-256 | `E9696D06B22CF9370329AE082534AF69D32DAF04914FB4D9CBD3B87A5528E887` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`). See [code signing](CODE_SIGNING.md). |
+| Parakeet model | Not bundled; downloaded on request (731 MB, SHA-256 `4B50B6DD…F38795`). On the build laptop it is in `S:\ai-models\flowpilot-models`, linked from `.flowpilot\models`. |
+| Observed verification | Frozen self-test passed. Paired against Handy 0.10.3 on 20 held-out clips: 20/20 delivered, p50 139/194 ms vs 269/273 ms ([comparison](../evaluation/OPEN_SOURCE_COMPARISON_2026-12-11.md)). The full gate ran at `d85d0be` (88/88), which adds only the warm-up and a benchmark-runner fix. Installed silently (exit 0); the installed exe hash matches. With the owner's config set to `parakeet-en`, the installed app loaded transcribe.cpp on Vulkan (318 MB working set, no CUDA libraries). |
+| Still open | Manual 7-app trials, Wispr Flow head-to-head, code signing, PR approval. |
+
+## Local build record: v3.2.3, Windows x64 (superseded 2026-12-11 rebuild at `e6215ba`)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source | `feat/v323-runtime-fixes-and-release` at `e6215ba`: Office/Notepad focus fix, prompt-glossary echo removal, list-marker capitalization, early pre-decoding restored |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`287,551,316` bytes) |
+| Portable ZIP SHA-256 | `AC110701FE831B02AFF31C13A5BCDFC01F5EB6013183AD9B90E264C8A0FE3698` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`231,934,905` bytes) |
+| Installer SHA-256 | `2E1D73ABA3BBCC122250C04E3C2AC4B6291462DADC04E9E5694F446AF5634917` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,712,872` bytes) |
+| Packaged EXE SHA-256 | `7DA2A8C07C8F4EF140AFF69966D94CE1BC9637B1D5B0DA1EFD8E417DE1A62791` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`). See [code signing](CODE_SIGNING.md). |
+| Observed verification | Frozen self-test passed. Benchmarked against Handy ([comparison](../evaluation/OPEN_SOURCE_COMPARISON_2026-12-11.md)). The `--require-all` desktop gate was stopped by low system memory after 5 of 86 suites (all 5 passed); it must be rerun before this build is installed. |
+| Still open | Desktop gate rerun, install, manual 7-app trials, Wispr Flow head-to-head, code signing, PR approval. |
+
+## Local build record: v3.2.3, Windows x64 (superseded 2026-12-11 rebuild at `672266b`, installed until `36e2b05`)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source | `feat/v323-runtime-fixes-and-release` at `672266b`: console and mintty delivery fixes, GPU accuracy mode, local-model meeting summaries, cross-app harness safety |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`287,549,680` bytes, `554` members, `94` notice files, CRC passed) |
+| Portable ZIP SHA-256 | `9069C431E4FC133706ED402273EDE3467C4D5F71AC5CFFC49763B582BDC34225` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`231,932,866` bytes) |
+| Installer SHA-256 | `17ACAD144A26E0BFAF2B0FA1F0CAFBA42BBE8042FD5DDE615E79C4D1D5BEA190` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,710,954` bytes, `FileVersion` `3.2.3.0`) |
+| Packaged EXE SHA-256 | `0C5522FD760D010AF069BB7F2B1CBFA62BDFED23FFEA3C5DCF1222DF7C822285` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`). See [code signing](CODE_SIGNING.md). |
+| GPU runtime | Not bundled. On the build laptop the frozen app loads it from `.flowpilot\cuda-runtime` in the user folder; the self-test ran base on CUDA (0.91 s). |
+| Observed verification | Frozen `FlowPilot.exe --self-test` passed. Interactive `--require-all` desktop gate on the first run: **`86 total, 86 passed, 0 skipped, 0 failed`** (`288.89s`). |
+| Still open | Manual 7-app check ([ledger](../testing/SEVEN_APP_CHECK_v3.2.3.md)), paired Wispr Flow run, code signing, PR approval. |
+
+## Local build record: v3.2.3, Windows x64 (superseded 2026-12-10 rebuild at `af0c040`)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source | `feat/v323-runtime-fixes-and-release` at `af0c040` (clean tree): STT checkpoint fixes, theme overlay with Corner Cat, repository cleanup, installer-packager argument fix |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`287,523,879` bytes, `554` members, `94` notice files, CRC passed) |
+| Portable ZIP SHA-256 | `7F3DFB0C663CDEBD20CCCE3B2D0C36B67C3797616EBAAAD95E5F4B82D5B383E1` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`231,876,038` bytes / `221.13 MB`) |
+| Installer SHA-256 | `9483454CCA3A4A749F42CC6CBAADAD81E720C33C575CF397EE55BB7C22266BA9` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,688,389` bytes, `FileVersion` `3.2.3.0`) |
+| Packaged EXE SHA-256 | `CA5B4FD6C61D76F7FCCC6C9B5ED24452DC94B6B2BB3AAC5E52E7598908939B8E` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`; no code-signing certificate on the build host). See [code signing](CODE_SIGNING.md). |
+| Observed verification | Frozen `FlowPilot.exe --self-test` passed (0.77 s transcription). Interactive `--require-all` desktop gate: first run `81/83` (two Notepad delivery suites returned `SENT_UNVERIFIED` while the desktop was in active use); both suites passed on their own, and the rerun with a foreground recorder passed **`83 total, 83 passed, 0 skipped, 0 failed`** (`210.50s`). Installed over v3.1.1 with `/VERYSILENT`; the installed `FlowPilot.exe` hash matches the bundle above and reports `3.2.3.0`. |
+| Still open | Manual 7-app check ([ledger](../testing/SEVEN_APP_CHECK_v3.2.3.md)), paired Wispr Flow run, code signing, PR approval. |
+
+## Local build record: v3.2.3, Windows x64 (superseded 2026-11-30 rebuild)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source base | `feat/v323-runtime-fixes-and-release` (`a19280f` + local paired benchmark runner + Steps 1–5 release-readiness upgrades + delayed-render `_safe_clipboard_copy_is_default()` seam fix & desktop runner mutex guard; rebuilt 2026-11-30 with PyInstaller 6.22.3 and Inno Setup 6, superseding prior `a19280f` builds archived in `scratch/archive_20261130_pre_clipboard_seam_fix/`, `scratch/archive_20261130_pre_upgrade/`, and `scratch/archive_1bd9337/`) |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`287,360,556` bytes, `550` members, `94` notice files, CRC passed) |
+| Portable ZIP SHA-256 | `1D7E60AE72497C563DBB7185884828E781C5EB6820FDAD8D574DC5327B9E13AF` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`231,632,808` bytes / `220.90 MB`, `FileVersion` `3.2.3`, `ProductVersion` `3.2.3.0`) |
+| Installer SHA-256 | `2DA8A8C53E5A1874BA3043C535217563B4421260AA142D1BE0816D7B00591FA` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,638,872` bytes / `15.87 MB`, `FileVersion` `3.2.3.0`, `ProductVersion` `3.2.3.0`) |
+| Packaged EXE SHA-256 | `E05B02C7EFF4C9DD34BA67A7B0193CC4F2C79AA26FC2E010D82FD66491338F36` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`; no `signtool.exe` or code-signing certificate present on build host) |
+| Observed verification | Full interactive `Default`-desktop gate PASSED on this exact rebuilt bundle (`E05B02C7…`): `tests/run_all_tests.py --require-all` -> **`79 total, 79 passed, 0 skipped, 0 failed`** (`222.03s`, `2026-12-01 00:08:15`, `scratch/v323_interactive_gate_latest.log`). Live VB-Cable + Notepad benchmark (`scratch/paired_benchmarks/v323_vs_wispr_en10.json`, `2026-12-01 00:12:54`): FlowPilot `3.2.3.0` (bundled offline `base` CPU int8) achieved **`10/10` (100%) verified first-attempt delivery**, **`10/10` critical facts preserved**, **`769.85 ms` p50 / `1133.20 ms` p95** visible latency, **`17.82%` mean written WER**, **`384.71 MB` peak RSS**, and `10/10` foreground preserved. (Wispr Flow `1.6.1655.0`'s side of that paired run — `6/10` delivered — captured ambient room Tamil speech instead of `CABLE Output`, so the paired Wispr Flow comparison remains invalid until re-run via `-SkipGate` with Wispr Flow's mic verified on `CABLE Output`.) Other post-rebuild checks passed: `scripts/check_repository_consistency.py` (`79` suites, `0` errors), `desktop_app.py --self-test` (`0.66s`), `tests/test_standalone_binary_smoke.py` (`104.12 MB` RSS), and `tests/test_release_integrity_fixes.py`. Remaining public-release gates: clean paired Wispr Flow (`-SkipGate`) and optional Handy run, manual 7-app matrix, git commit/PR #20 approval, and Authenticode code signing. |
+
+## Local build record: v3.2.3, Windows x64 (superseded 2026-11-15 rebuild at `1bd9337`)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source base | `feat/v323-runtime-fixes-and-release` at `1bd9337` (clean working tree; rebuilt 2026-11-15 with PyInstaller 6.22.3 and Inno Setup 6, superseding the earlier `a86b722` build bytes) |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`287,417,879` bytes, `551` members, `94` notice files, CRC passed) |
+| Portable ZIP SHA-256 | `7FDE6AA58DD6054197AB9E815021C2C938FD6942D1778EC6E92C7828C72DE8E7` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`231,790,412` bytes / `221.05 MB`, `FileVersion` `3.2.3`, `ProductVersion` `3.2.3.0`) |
+| Installer SHA-256 | `65C61C3B5DBC84DF4F845379B4836E3507A8F735CA80D783F50E783FB2B73127` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,571,256` bytes, `FileVersion` `3.2.3.0`, `ProductVersion` `3.2.3.0`) |
+| Packaged EXE SHA-256 | `1492C507B0E3BF1E23ED6C3FB1A4C1DF0F198BBA2771BC87E45B2CD2FD9BC663` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`; no `signtool.exe` or code-signing certificate present on build host) |
+| Observed verification | At `1bd9337` on an interactive `Default` desktop with the rebuilt bundle present: `tests/run_all_tests.py --require-all`: `74` passed, `0` skipped, `0` failed in `248.91s` ([2026-11-15-v323-1bd9337-desktop-gate.json](../reviews/evidence/2026-11-15-v323-1bd9337-desktop-gate.json)); hosted CI run `43720284097` on the same commit concluded `success`. The manual application matrix and signing remain outstanding. Earlier runs on `a86b722` ([audit](../reviews/evidence/2026-11-14-v323-audit.json)) and `ce59ddc` ([gate](../reviews/evidence/2026-11-15-v323-branch-desktop-gate.json)) describe superseded trees and binaries. |
 
 ## Local build record: v3.2.2, Windows x64 (unpublished)
 
