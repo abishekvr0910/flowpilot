@@ -28,6 +28,7 @@ class _UpdateResultRelay(QObject):
     """Carries update-check results from the worker thread to the Qt GUI thread."""
     result_ready = Signal(dict)
 
+from engine.stt_engine import ACCURACY_MODEL
 from engine.language_registry import LanguageRegistry
 from engine.personalization import PersonalizationEngine
 from engine.hotkey_service import Win32HotkeyService, parse_hotkey_string
@@ -197,6 +198,7 @@ class SettingsDialog(QDialog):
             f"small — larger model{' (download required)' if not has_small_w else ' (installed)'}",
             f"medium — largest option{' (download required)' if not has_med_w else ' (installed)'}"
         ])
+        self._add_accuracy_mode_option(STTEngine)
         current_model = self.config.get("local_model_size", "base")
         for i in range(self.combo_model.count()):
             if current_model in self.combo_model.itemText(i):
@@ -1048,6 +1050,30 @@ class SettingsDialog(QDialog):
                 self.lbl_download_status.setText(f"Download error: {message}")
                 self.lbl_download_status.setStyleSheet("font-size: 11px; color: #EF4444;")
 
+    def _add_accuracy_mode_option(self, stt_engine) -> None:
+        """Offer large-v3-turbo on the GPU; disabled, with the reason, until it can run."""
+        installed = stt_engine.is_model_available(ACCURACY_MODEL)
+        gpu = stt_engine.gpu_ready()
+        self._accuracy_mode_ready = installed and gpu
+        if self._accuracy_mode_ready:
+            suffix, self._accuracy_mode_hint = " (installed)", (
+                "Most accurate model, about 0.4 s per sentence on this NVIDIA GPU.")
+        elif not gpu:
+            suffix, self._accuracy_mode_hint = " (needs an NVIDIA GPU)", (
+                "Accuracy mode runs only on an NVIDIA GPU with the CUDA 12 cuBLAS and cuDNN 9 "
+                "runtime (system-wide, or in .flowpilot\\cuda-runtime in your user folder). "
+                "Without one FlowPilot keeps the base model.")
+        else:
+            suffix, self._accuracy_mode_hint = " (model not installed)", (
+                f"Put the faster-whisper-{ACCURACY_MODEL} model folder in .flowpilot\\models in your "
+                "user folder to use accuracy mode.")
+        self.combo_model.addItem(f"{ACCURACY_MODEL} — accuracy mode, NVIDIA GPU{suffix}")
+        idx = self.combo_model.count() - 1
+        self.combo_model.setItemData(idx, self._accuracy_mode_hint, Qt.ToolTipRole)
+        item = self.combo_model.model().item(idx)
+        if item is not None and not self._accuracy_mode_ready:
+            item.setEnabled(False)
+
     # --- SAVE ---
 
     def _save_settings(self):
@@ -1055,6 +1081,9 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "Shortcut Unavailable", self.lbl_hotkey_status.text())
             return
         model_text = self.combo_model.currentText()
+        if ACCURACY_MODEL in model_text and not self._accuracy_mode_ready:
+            QMessageBox.warning(self, "Accuracy mode unavailable", self._accuracy_mode_hint)
+            return
         if (self._model_chosen_by_user and model_text.startswith("small")
                 and self._initial_config.get("local_model_size") != "small"):
             from engine.stt_engine import STTEngine
@@ -1074,7 +1103,9 @@ class SettingsDialog(QDialog):
             self.config["audio_input_selection"] = build_device_selection(selected_mic)
         self.config["ui_theme"] = self.combo_ui_theme.currentData()
         self.config["beam_size"] = self.combo_word_search.currentData()
-        if "tiny" in model_text:
+        if ACCURACY_MODEL in model_text:
+            self.config["local_model_size"] = ACCURACY_MODEL
+        elif "tiny" in model_text:
             self.config["local_model_size"] = "tiny"
         elif "base" in model_text:
             self.config["local_model_size"] = "base"

@@ -52,7 +52,10 @@ class CudaFallbackTests(unittest.TestCase):
             if kwargs["device"] == "cuda":
                 raise RuntimeError("CUDA driver unavailable")
             return self.model("cpu")
-        with patch("engine.stt_engine.WhisperModel", side_effect=factory):
+        # The GPU and its runtime are present; constructing the model on it still fails.
+        with patch("ctranslate2.get_cuda_device_count", return_value=1), \
+             patch("engine.stt_engine._has_cuda_runtime_libs", return_value=True), \
+             patch("engine.stt_engine.WhisperModel", side_effect=factory):
             engine = STTEngine({"device": "cuda", "compute_type": "auto"}, personalization=object())
             first = engine._get_local_model()
             self.assertIs(first, engine._get_local_model())
@@ -72,7 +75,9 @@ class CudaFallbackTests(unittest.TestCase):
         def factory(target, **kwargs):
             devices.append(kwargs["device"])
             return self.model(kwargs["device"], "CUDA failed" if kwargs["device"] == "cuda" else "CPU failed")
-        with patch("engine.stt_engine.WhisperModel", side_effect=factory):
+        with patch("ctranslate2.get_cuda_device_count", return_value=1), \
+             patch("engine.stt_engine._has_cuda_runtime_libs", return_value=True), \
+             patch("engine.stt_engine.WhisperModel", side_effect=factory):
             engine = STTEngine({"device": "cuda"}, personalization=object())
             with self.assertRaisesRegex(RuntimeError, "CPU failed"):
                 engine._transcribe_local(np.zeros(16000, dtype=np.float32), "", "en")

@@ -7,7 +7,7 @@ import logging
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import List, Optional, Dict, Any, Union
+from typing import List, Optional, Dict, Any, Tuple, Union
 import numpy as np
 
 logger = logging.getLogger("FlowPilot.STT")
@@ -99,6 +99,19 @@ def _candidate_cuda_dll_dirs() -> List[str]:
     if cuda_path:
         _add(os.path.join(cuda_path, "bin"))
 
+    # A CUDA runtime kept beside the models (FLOWPILOT_MODEL_DIR\cuda-runtime\<lib>\bin) or in
+    # the user profile (~\.flowpilot\cuda-runtime\<lib>\bin), so a packaged build can use
+    # the GPU without a system-wide CUDA install.
+    runtime_roots = [os.path.join(os.path.expanduser("~"), ".flowpilot", "cuda-runtime")]
+    model_dir = os.environ.get("FLOWPILOT_MODEL_DIR")
+    if model_dir:
+        runtime_roots.insert(0, os.path.join(model_dir, "cuda-runtime"))
+    for runtime_root in runtime_roots:
+        if os.path.isdir(runtime_root):
+            _add(runtime_root)
+            for entry in sorted(os.listdir(runtime_root)):
+                _add(os.path.join(runtime_root, entry, "bin"))
+
     try:
         import site
         roots = list(site.getsitepackages())
@@ -118,13 +131,17 @@ def _candidate_cuda_dll_dirs() -> List[str]:
     return dirs
 
 
+#: CUDA 12 runtime libraries CTranslate2 needs for Whisper on the GPU (cuDNN for the encoder).
+CUDA_RUNTIME_DLLS = ("cublas64_12.dll", "cublasLt64_12.dll", "cudnn64_9.dll")
+
+
 def _has_cuda_runtime_libs() -> bool:
-    """Verify required CUDA 12 cuBLAS runtime DLLs before attempting GPU inference."""
+    """Load the CUDA 12 cuBLAS and cuDNN runtime DLLs before attempting GPU inference."""
     if sys.platform != "win32":
         return True
     import ctypes
 
-    required_dlls = ("cublas64_12.dll", "cublasLt64_12.dll")
+    required_dlls = CUDA_RUNTIME_DLLS
     search_dirs: Optional[List[str]] = None
 
     for dll_name in required_dlls:
@@ -164,6 +181,14 @@ def _has_cuda_runtime_libs() -> bool:
 #: Minimum voiced audio before a pause checkpoint may be pre-decoded.
 #: Below this the prefix is silence (or a click), which Whisper turns into words.
 MIN_CHECKPOINT_VOICED_SEC = 0.4
+
+#: The optional accuracy model. It runs only on an NVIDIA GPU; on the CPU it takes
+#: 8-12 s per utterance, so without a usable GPU FlowPilot uses the bundled base model.
+ACCURACY_MODEL = "large-v3-turbo"
+GPU_ONLY_MODELS = frozenset({ACCURACY_MODEL})
+GPU_ONLY_FALLBACK_MODEL = "base"
+#: Measured on an RTX 3050 4 GB: same WER as float16, 443 vs 500 ms p50, less GPU memory.
+GPU_ONLY_DEFAULT_COMPUTE = "int8_float16"
 
 class STTEngine:
     def __init__(self, config: Dict[str, Any], personalization: Optional[Any] = None):
@@ -311,6 +336,34 @@ class STTEngine:
         t = threading.Thread(target=_bg_preload, name=f"PreloadSpecialist-{language}", daemon=True)
         t.start()
 
+    @classmethod
+    def gpu_ready(cls) -> bool:
+        """True when an NVIDIA GPU and the CUDA 12 cuBLAS/cuDNN runtime are both usable."""
+        try:
+            import ctranslate2
+            if not (hasattr(ctranslate2, "get_cuda_device_count") and ctranslate2.get_cuda_device_count() > 0):
+                return False
+        except Exception:
+            return False
+        return bool(_has_cuda_runtime_libs())
+
+    def _resolve_device(self, device: str, compute: str) -> Tuple[str, str]:
+        """Pick the device and compute type actually used for the next model load."""
+        if device in ("auto", "cuda"):
+            try:
+                import ctranslate2
+                has_gpu = hasattr(ctranslate2, "get_cuda_device_count") and ctranslate2.get_cuda_device_count() > 0
+            except Exception:
+                has_gpu = False
+            if has_gpu and not self._cuda_failed and _has_cuda_runtime_libs():
+                return "cuda", ("float16" if compute == "auto" else compute)
+            if has_gpu and not self._cuda_failed:
+                logger.info("[STT] CUDA GPU detected, but the CUDA 12 cuBLAS/cuDNN runtime DLLs are unavailable; using CPU int8.")
+            device = "cpu"
+        if device == "cpu" and (compute == "auto" or "float16" in compute):
+            compute = "int8"
+        return device, compute
+
     def _get_local_model(self):
         if not HAS_FASTER_WHISPER:
             raise RuntimeError("faster-whisper is not installed. Install the local speech dependencies.")
@@ -324,29 +377,18 @@ class STTEngine:
                 print(f"[STT] Configured model '{requested_size}' not found locally. Gracefully falling back to bundled 'base'.")
                 requested_size = "base"
                 self.config["local_model_size"] = "base"
+            target_device, target_compute = self._resolve_device(
+                self.config.get("device", "cpu"), self.config.get("compute_type", "int8"))
+            if (requested_size in GPU_ONLY_MODELS and target_device == "cuda"
+                    and self.config.get("compute_type", "int8") == "auto"):
+                target_compute = GPU_ONLY_DEFAULT_COMPUTE
+            if requested_size in GPU_ONLY_MODELS and target_device != "cuda":
+                if not getattr(self, "_gpu_only_fallback_noted", False):
+                    self._gpu_only_fallback_noted = True
+                    print(f"[STT] '{requested_size}' needs an NVIDIA GPU, which is not usable now; "
+                          f"using '{GPU_ONLY_FALLBACK_MODEL}' on the CPU.")
+                requested_size = GPU_ONLY_FALLBACK_MODEL
             model_target = self.resolve_model_path(requested_size)
-            target_device = self.config.get("device", "cpu")
-            target_compute = self.config.get("compute_type", "int8")
-            if target_device == "auto":
-                try:
-                    import ctranslate2
-                    has_cuda_gpu = hasattr(ctranslate2, "get_cuda_device_count") and ctranslate2.get_cuda_device_count() > 0
-                    if has_cuda_gpu and _has_cuda_runtime_libs():
-                        target_device = "cuda"
-                        target_compute = "float16" if target_compute == "auto" else target_compute
-                    else:
-                        if has_cuda_gpu:
-                            logger.info("[STT] CUDA GPU detected, but required CUDA 12 cuBLAS runtime DLLs are unavailable; selecting CPU int8 directly.")
-                        target_device = "cpu"
-                        target_compute = "int8" if target_compute == "auto" else target_compute
-                except Exception:
-                    target_device = "cpu"
-                    target_compute = "int8" if target_compute == "auto" else target_compute
-            elif target_compute == "auto":
-                target_compute = "float16" if target_device == "cuda" else "int8"
-
-            if target_device == "cuda" and self._cuda_failed:
-                target_device, target_compute = "cpu", "int8"
 
             threads = self.config.get("cpu_threads") or min(8, os.cpu_count() or 4)
             key = self.get_model_key(model_target, target_device, target_compute, threads)
@@ -378,6 +420,9 @@ class STTEngine:
                 print(f"[STT] CUDA acceleration unavailable or failed ({e}). Gracefully falling back to CPU int8...")
                 target_device = "cpu"
                 target_compute = "int8"
+                if requested_size in GPU_ONLY_MODELS:
+                    requested_size = GPU_ONLY_FALLBACK_MODEL
+                    model_target = self.resolve_model_path(requested_size)
                 key = self.get_model_key(model_target, target_device, target_compute, threads)
                 try:
                     candidate_model = WhisperModel(

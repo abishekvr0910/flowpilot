@@ -101,6 +101,7 @@ TESTS = [
     ("Word Reveal Renderer & Passive Theme Overlay", "tests/test_theme_overlay.py"),
     ("Corner Cat Perch: Wake, Single Hop & Session Guards", "tests/test_corner_cat.py"),
     ("Local API Attack Surface: Rebinding, Traversal & WebSocket Guards", "tests/test_api_attack_surface.py"),
+    ("GPU Accuracy Mode: Turbo on CUDA, Never on CPU", "tests/test_gpu_accuracy_mode.py"),
 ]
 
 

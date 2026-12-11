@@ -148,8 +148,17 @@ unused_qt_files = {
     'qt6virtualkeyboard.dll', 'qtvirtualkeyboardplugin.dll',
     'qt6pdf.dll', 'qpdf.dll',
 }
+# The NVIDIA CUDA runtime wheels (about 2 GB, site-packages\nvidia) are never bundled. GPU
+# accuracy mode loads them from a system CUDA install or from .flowpilot\cuda-runtime in the
+# user folder. ctranslate2's own small cudnn64_9.dll loader stays in the bundle as before.
+def _from_nvidia_wheels(entry):
+    parts = [part.lower() for part in Path(str(entry[1])).parts]
+    return 'nvidia' in parts and 'site-packages' in parts
+
+
 a.binaries = [entry for entry in a.binaries
-              if Path(entry[0]).name.lower() not in unused_qt_files]
+              if Path(entry[0]).name.lower() not in unused_qt_files
+              and not _from_nvidia_wheels(entry)]
 a.datas = [entry for entry in a.datas
            if Path(entry[0]).name.lower() not in unused_qt_files]
 
