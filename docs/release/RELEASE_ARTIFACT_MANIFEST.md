@@ -2,9 +2,41 @@
 
 Publication status checked 2026-11-14. The latest published application release is [v3.1.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.1.3). Its installer SHA-256 is `8930e37fdcf55854aaf22fa9885f43779219ddb379bbb7798e7a498125c3632e`; its ZIP SHA-256 is `4a17a2cec7494c1ac2d1aade42f4580666f89c12dcbf1f95abf40950ab8180c3`. Both are unsigned according to their release notes.
 
-The 3.2.x entries below are local build records, not published GitHub releases. The newest `v3.2.3` record reflects the local rebuild from `e6215ba`, whose desktop gate is still to be rerun; the installed build is `672266b`, which passed the gate. Neither is code signed or published; earlier 3.2.0–3.2.2 entries are prior local build records whose binary bytes were not revalidated. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
+The 3.2.x entries below are local build records, not published GitHub releases. The installed build is `36e2b05` (Parakeet English). The newer `d85d0be` app passed the full desktop gate, but its installer step was stopped by low system memory, so it has no installer yet. None is code signed or published; earlier 3.2.0–3.2.2 entries are prior local build records whose binary bytes were not revalidated. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
 
-## Local build record: v3.2.3, Windows x64 (unpublished candidate — 2026-12-11 rebuild at `e6215ba`)
+## Local build record: v3.2.3, Windows x64 (unpublished candidate — 2026-12-11 rebuild at `d85d0be`, no installer)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source | `feat/v323-runtime-fixes-and-release` at `d85d0be`: `36e2b05` plus a Parakeet warm-up at load and whole-process-tree memory in the paired runner |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`305,968,474` bytes) |
+| Portable ZIP SHA-256 | `58FC3379A1448C66C0BBBD15F1A6CB6A0972BE14F2851FFE27709658438AE3C8` |
+| Installer EXE | Not built: the installer step was stopped by low system memory. The partial file was renamed `FlowPilot-Setup-v3.2.3.exe.INCOMPLETE-killed-low-memory` and must not be used. |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,829,953` bytes) |
+| Packaged EXE SHA-256 | `080C4DDA202AFB57B4A9A94D8D996865805A707BB32691C666B60454D84D192D` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`). See [code signing](CODE_SIGNING.md). |
+| Observed verification | Frozen self-test passed. Interactive `--require-all` desktop gate at `d85d0be`: **`88 total, 88 passed, 0 skipped, 0 failed`** (`204.25s`). |
+| Still open | Installer build, install, manual 7-app trials, Wispr Flow head-to-head, code signing, PR approval. |
+
+## Local build record: v3.2.3, Windows x64 (installed 2026-12-11 rebuild at `36e2b05`)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source | `feat/v323-runtime-fixes-and-release` at `36e2b05`: Parakeet English (`parakeet-en`, transcribe.cpp on Vulkan, decoding while you speak), post-roll only while speech continues, Settings `small`/`tiny` fix |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`305,967,636` bytes) |
+| Portable ZIP SHA-256 | `6F97D1A18D988463281F3D801C97B61B611781D10F344838824F3AE870DF9D7A` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`237,947,325` bytes / `226.92 MB`) |
+| Installer SHA-256 | `7212066214B73F6DDDF070BE93B3A09D19132D86D70C24B34A0D03FD3D2E410A` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,829,128` bytes) |
+| Packaged EXE SHA-256 | `E9696D06B22CF9370329AE082534AF69D32DAF04914FB4D9CBD3B87A5528E887` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`). See [code signing](CODE_SIGNING.md). |
+| Parakeet model | Not bundled; downloaded on request (731 MB, SHA-256 `4B50B6DD…F38795`). On the build laptop it is in `S:\ai-models\flowpilot-models`, linked from `.flowpilot\models`. |
+| Observed verification | Frozen self-test passed. Paired against Handy 0.10.3 on 20 held-out clips: 20/20 delivered, p50 139/194 ms vs 269/273 ms ([comparison](../evaluation/OPEN_SOURCE_COMPARISON_2026-12-11.md)). The full gate ran at `d85d0be` (88/88), which adds only the warm-up and a benchmark-runner fix. Installed silently (exit 0); the installed exe hash matches. With the owner's config set to `parakeet-en`, the installed app loaded transcribe.cpp on Vulkan (318 MB working set, no CUDA libraries). |
+| Still open | Manual 7-app trials, Wispr Flow head-to-head, code signing, PR approval. |
+
+## Local build record: v3.2.3, Windows x64 (superseded 2026-12-11 rebuild at `e6215ba`)
 
 | Item | Value |
 | --- | --- |
@@ -20,7 +52,7 @@ The 3.2.x entries below are local build records, not published GitHub releases. 
 | Observed verification | Frozen self-test passed. Benchmarked against Handy ([comparison](../evaluation/OPEN_SOURCE_COMPARISON_2026-12-11.md)). The `--require-all` desktop gate was stopped by low system memory after 5 of 86 suites (all 5 passed); it must be rerun before this build is installed. |
 | Still open | Desktop gate rerun, install, manual 7-app trials, Wispr Flow head-to-head, code signing, PR approval. |
 
-## Local build record: v3.2.3, Windows x64 (installed 2026-12-11 rebuild at `672266b`)
+## Local build record: v3.2.3, Windows x64 (superseded 2026-12-11 rebuild at `672266b`, installed until `36e2b05`)
 
 | Item | Value |
 | --- | --- |

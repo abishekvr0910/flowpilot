@@ -5,7 +5,7 @@ time, in a disposable document or unsent draft. Terminal input is never executed
 
 | Field | Value |
 |---|---|
-| Build | `FlowPilot-Setup-v3.2.3.exe` SHA-256 `17ACAD14…`, bundle `FlowPilot.exe` `0C5522FD…`, source `672266b` (installed 2026-12-11) |
+| Build | `FlowPilot-Setup-v3.2.3.exe` SHA-256 `72120662…`, bundle `FlowPilot.exe` `E9696D06…`, source `36e2b05` (installed 2026-12-11; speech model `parakeet-en`) |
 | Windows | Windows 11 Home 10.0.26200 |
 | Microphone | (recorded at run time) |
 | Shortcut | (recorded at run time) |

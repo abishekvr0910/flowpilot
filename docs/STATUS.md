@@ -1,5 +1,32 @@
 # FlowPilot project status
 
+## Delta Update (Verified 2026-12-11, Parakeet English and Handy equivalence)
+
+- **New English model `parakeet-en`** (`8e3528d`): the Parakeet Unified EN 0.6B file Handy uses,
+  run through transcribe.cpp 0.6.0 on Vulkan. It decodes while you speak. Chosen in Settings;
+  the 731 MB model downloads from a pinned revision and is checked by SHA-256. Whisper still
+  handles other languages, translation and fallbacks.
+- **Every model:** the 150 ms post-roll is skipped when speech had already stopped
+  (stop-to-capture about 20 ms instead of about 165 ms).
+- **Packaged build vs Handy** (`36e2b05`, 20 held-out FLEURS clips): delivered 20/20 vs 20/20;
+  stop-to-text p50 139/194 ms vs 269/273 ms; WER 6.71/5.44% vs 6.26/4.29% (per clip 4–4, 12 ties);
+  memory 372–421 MB (one process) vs 696 MB (Handy with its WebView2 processes). Equivalent
+  accuracy, lower latency on these clips; not shown more accurate.
+  [Report](evaluation/OPEN_SOURCE_COMPARISON_2026-12-11.md).
+- **First dictation of a new build took 6.8 s** while the GPU driver compiled pipelines;
+  `d85d0be` warms the model up at load instead.
+- **Fixed:** Settings opened a configured `small` model as `tiny` and saved it that way.
+- **Measurement fix:** the paired runner now counts each app's whole process tree; the earlier
+  Handy memory figure (230 MB) left out its WebView2 processes.
+- **Unexplained:** in the first live Parakeet run the app captured audio and then delivered
+  nothing, with no error. Not seen in the 45 FlowPilot trials since.
+- **Gate and install:** the full desktop gate passed at `d85d0be` (88/88, 204 s). The `d85d0be`
+  installer step was stopped by low system memory, so the installed build is `36e2b05`
+  (Setup `72120662…`, exe `E9696D06…`), the build benchmarked above. The owner's config now uses
+  `parakeet-en`; the installed app loads it on Vulkan at 318 MB working set.
+- **Wispr Flow head-to-head still not run:** a 2-clip probe typed unrelated speech, and Wispr's
+  saved microphone is still the Plantronics headset, not `CABLE Output`.
+
 ## Delta Update (Verified 2026-12-11, cross-app fixes and open-source comparison)
 
 - **Fixed: dictation lost in Word and Notepad when FlowPilot brought them forward.** The
@@ -15,7 +42,8 @@
     (Whisper base) is behind, at about 10.3% vs 5.0% WER.
   - **Latency:** Handy is faster, about 250 ms vs about 525 ms (default) and about 900 ms
     (accuracy mode).
-  - **Memory:** Handy uses less, 230 vs about 845 MB working set.
+  - **Memory (corrected later the same day):** 230 MB was `handy.exe` alone. Counted with its
+    WebView2 processes, Handy uses 696 MB against FlowPilot's 845 MB in Whisper GPU mode.
 - **Fixed during the comparison:** a prompt-glossary echo in accuracy mode (`ce28489`), and
   capitalization after list markers (`d574bd5`). A latency change made things worse and was
   reverted (`53ca3f6` → `e6215ba`): pre-decodes keep a laptop GPU out of its idle clock state.

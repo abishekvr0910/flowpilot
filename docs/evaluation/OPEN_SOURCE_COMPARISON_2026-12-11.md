@@ -30,14 +30,14 @@ Leading open-source offline dictation apps for Windows, checked on GitHub on 202
 
 ## Results
 
-Held-out FLEURS set, 20 clips per tool per mode (two runs of 10). Latency is stop to settled text in the editor. Working set is RSS summed over each app's processes.
+Held-out FLEURS set, 20 clips per tool per mode (two runs of 10). Latency is stop to settled text in the editor. Working set is RSS summed over processes matched by name. **This undercounts Handy:** its UI runs in WebView2 child processes that the runner did not count (corrected below).
 
 | Mode | Delivered first time | Mean WER | Stop-to-text p50 | Facts kept | Working set |
 | --- | --- | --- | --- | --- | --- |
 | FlowPilot default (base, GPU) | 20/20 | 7.43% / 13.23% | 512 / 539 ms | 17/20 | ~850 MB |
-| Handy (same runs) | 20/20 | 6.35% / 3.66% | 253 / 282 ms | 18/20 | ~218 MB |
+| Handy (same runs) | 20/20 | 6.35% / 3.66% | 253 / 282 ms | 18/20 | ~218 MB, `handy.exe` only |
 | FlowPilot accuracy (turbo, GPU) | 20/20 | 5.25% / 5.09% | 845 / 964 ms | 19/20 | ~838 MB |
-| Handy (same runs) | 20/20 | 4.45% / 4.29% | 241 / 254 ms | 18/20 | ~221 MB |
+| Handy (same runs) | 20/20 | 4.45% / 4.29% | 241 / 254 ms | 18/20 | ~221 MB, `handy.exe` only |
 
 Per-clip comparisons:
 - **Default vs Handy, accuracy:** FlowPilot better on 2 clips, Handy on 8, tied on 10.
@@ -53,9 +53,10 @@ On the tuning set with the same build, FlowPilot's default delivered text in 270
 | --- | --- | --- |
 | FlowPilot default | 845 MB | 1,814 MB |
 | FlowPilot accuracy | 824 MB | 2,706 MB |
-| Handy | 230 MB | 1,111 MB |
+| Handy, `handy.exe` only | 230 MB | 1,111 MB |
+| Handy, with its WebView2 processes | 696 MB | 1,400 MB |
 
-Most of FlowPilot's figure is NVIDIA's CUDA runtime. Its CPU-only default measured 337–385 MB working set in earlier runs.
+The last row was measured later the same day over Handy's whole process tree (9 processes). FlowPilot runs in one process. Most of FlowPilot's figure in Whisper GPU mode is NVIDIA's CUDA runtime; its CPU-only default measured 337–385 MB working set in earlier runs.
 
 ## What changed because of this comparison
 
@@ -68,9 +69,45 @@ Most of FlowPilot's figure is NVIDIA's CUDA runtime. Its CPU-only default measur
 ## Where FlowPilot loses
 
 - **Latency:** Handy delivers in about 250 ms. FlowPilot's default takes about 270 ms on short sentences and about 525 ms on the longer held-out ones; accuracy mode takes about 900 ms.
-- **Memory:** 3.7–3.9× Handy's working set and 1.6–2.4× its private memory when FlowPilot uses the GPU.
+- **Memory (corrected):** in Whisper GPU mode FlowPilot used about 1.2× Handy's whole-tree working set (845 vs 696 MB) and 1.3–1.9× its private memory. The first version of this report compared it with `handy.exe` alone and said 3.7–3.9×; that was wrong.
 - **Default accuracy:** Whisper base is clearly behind Parakeet EN for English (about 10.3% vs 5.0% mean WER on the held-out set). FlowPilot's accuracy mode closes the accuracy gap but costs latency.
 - **Platform:** Handy also ships macOS and Linux builds; FlowPilot's release scope is Windows.
+
+## Follow-up: FlowPilot on Handy's model
+
+The gaps above came from the model and the pipeline, not the machine:
+- **Model:** Whisper pads every utterance to a 30 s window; Parakeet decodes only the audio it gets and is more accurate on English.
+- **Pipeline:** Handy decodes while you speak, so at stop only the last moment is left. FlowPilot decoded everything after stop and also waited a fixed 150 ms tail.
+- **Memory:** FlowPilot's GPU mode loads NVIDIA's CUDA libraries (about 500 MB of working set); transcribe.cpp uses Vulkan.
+
+So FlowPilot gained a `parakeet-en` model (`8e3528d`): the same Parakeet Unified EN 0.6B Q8_0 file Handy uses, run through transcribe.cpp 0.6.0 on Vulkan. It decodes while you speak and skips the post-roll when you had already stopped talking. Whisper stays the model for other languages.
+
+**Result** (held-out FLEURS set, same two runs of 10 per tool, ABBA; FlowPilot from source at `36e2b05`, Handy running alongside):
+
+| | Delivered first time | Mean WER | Stop-to-text p50 | Facts kept | Peak RSS |
+| --- | --- | --- | --- | --- | --- |
+| FlowPilot `parakeet-en` | 20/20 | 5.37% / 4.44% | 178 / 229 ms | 18/20 | 385 MB |
+| Handy (same runs) | 19/20 | 7.06% / 4.25% | 264 / 270 ms | 17/19 | 218 MB |
+
+- **Accuracy:** FlowPilot better on 5 clips, Handy on 3, tied on 11. Both bootstrap CIs include 0: equivalent, not better.
+- **Latency:** FlowPilot faster on 13 clips, Handy on 5, 1 tie. Both CIs include 0, so this is not shown to be faster either.
+- **Delivery:** Handy missed one clip (no text within 15 s); FlowPilot delivered all 20.
+- **Memory:** the runner counted only `handy.exe` here (218 MB). Counted whole, Handy's tree is 696 MB; see the packaged run below.
+- **First live attempt:** in the very first Parakeet run, FlowPilot captured the audio and then delivered nothing, with no error, and the run was stopped. It did not happen in the 45 FlowPilot trials since (source and packaged); the cause is not known.
+
+**Packaged build** (`36e2b05`, exe `E9696D06…`; same clips, ABBA, Handy running alongside):
+
+| | Delivered first time | Mean WER | Stop-to-text p50 | Facts kept | Peak RSS |
+| --- | --- | --- | --- | --- | --- |
+| FlowPilot `parakeet-en` | 20/20 | 6.71% / 5.44% | 139 / 194 ms | 18/20 | 421 / 372 MB (one process) |
+| Handy (same runs) | 20/20 | 6.26% / 4.29% | 269 / 273 ms | 18/20 | 219 MB `handy.exe` only; 696 MB with its WebView2 processes |
+
+- **Latency:** FlowPilot faster on 15 clips, Handy on 3, 2 ties. The median difference is −158 ms (95% CI −185 to −39) and −126 ms (−179 to −5). Both CIs exclude 0, but 20 pairs is below the 100 this report asks for before a firm latency claim.
+- **Accuracy:** FlowPilot better on 4 clips, Handy on 4, tied on 12. Both CIs include 0: equivalent. The two apps run the same model; the WER differences come from formatting (FlowPilot's punctuation and number handling) and from small timing differences in what each decoded.
+- **Memory:** FlowPilot's one process (372–421 MB) is smaller than Handy's whole tree (696 MB working set), measured the same way.
+- **First dictation of a new build:** 6.8 s. The GPU driver compiles the pipelines once per new executable; the next launch of the same build took 326 ms for its first dictation. FlowPilot now runs a short warm-up decode when the model loads (`d85d0be`), moving that wait to startup.
+
+**Equivalence verdict for English:** the same model with the same accuracy. On these 20 clips FlowPilot delivered text sooner after stop and used less memory than Handy's process tree. It is not shown to be more accurate. This holds for `parakeet-en`, which needs a 731 MB download; the bundled default (Whisper base) is still behind Handy, as in the first table.
 
 ## Where FlowPilot is ahead (features, not measured above)
 
