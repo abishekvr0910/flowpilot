@@ -290,12 +290,12 @@ not part of this run.
 
 ## Next work, in order
 
-1. Obtain external PR approval on GitHub (`master` branch protection requires 1 approving review) and verify hosted CI passes on the updated `3.2.3` PR commit.
-2. Complete the manual matrix checks across Notepad, VS Code, Chrome, Word, Slack, Notion, and Terminal, plus microphone reacquisition after `idle_mic_backoff_sec`, on the `1bd9337` build. The automated interactive `--require-all` gate already passed on `1bd9337` (`74/74`, [evidence](reviews/evidence/2026-11-15-v323-1bd9337-desktop-gate.json)); re-run it if any further source commit lands before release.
-3. Expand consented speech evaluation across speakers and languages. Report model, host, corpus, errors, fact preservation, and correction time separately.
-4. Evaluate Handy's clipboard receipt and download-resume designs in small scoped changes. Preserve FlowPilot's stronger requirement that confirmed delivery means observing text in the destination, not merely a clipboard read.
+1. Get PR #20 approved (`master` requires one approving review). Hosted CI is green on the PR head.
+2. Run a valid Wispr Flow head-to-head: Wispr's own microphone setting must be `CABLE Output`, confirmed in its config and by a 2-clip probe ([procedure](testing/WISPR_FLOW_HEAD_TO_HEAD.md)). Until then nothing can be said about FlowPilot against Wispr.
+3. Close the out-of-the-box gap with Handy: the bundled default (Whisper base) is less accurate and slower than Handy; `parakeet-en` matches it but is a separate 731 MB download.
+4. Expand consented speech evaluation across speakers, languages, spontaneous speech and noise. Report model, host, corpus, errors, fact preservation and correction time separately; take latency claims to 100+ paired trials.
 5. Implement external editing only with verified document revision, selection/range, and post-edit checks. Do not re-enable it by accepting a caller-supplied label.
-6. Sign the `1bd9337` rebuild of `FlowPilot.exe` and `FlowPilot-Setup-v3.2.3.exe` via Authenticode (signing changes the bytes, so re-record SHA-256 checksums afterwards), reconcile release assets, and publish only after the manual matrix sign-off. Rebuild and re-gate first if the source changes again.
+6. Sign the installed `d85d0be` build (`FlowPilot.exe` and `FlowPilot-Setup-v3.2.3.exe`) with Authenticode, re-record the SHA-256 checksums (signing changes the bytes), and publish. Rebuild and re-gate first if the source changes again.
 
 Historical branches and releases were inspected, not deleted. The absence of a
 current file does not prove sensitive material was erased from Git history. No

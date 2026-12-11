@@ -31,7 +31,7 @@ flowchart TD
         SessionCtrl --> Ducker[Audio Ducker: pycaw CoreAudio]
         SessionCtrl --> Recorder[Audio Recorder: 16kHz Mono]
         SessionCtrl --> Inspector[Window Inspector: Win32 API]
-        SessionCtrl --> STT[STT Engine: Faster-Whisper CPU INT8]
+        SessionCtrl --> STT[STT Engine: Faster-Whisper, or Parakeet EN via transcribe.cpp]
         SessionCtrl --> ContextProc[Context Processor: Format & Tone]
         SessionCtrl --> Injector[Text Injector: Atomic Clipboard Paste]
     end
@@ -142,11 +142,10 @@ sequenceDiagram
 ## 4. Model Storage & Offline Inference Strategy
 
 1. **Local Inference:**
-   - Powered by `faster-whisper` (CTranslate2).
-   - Local weights stored in standard user cache:
-     - Windows: `C:\Users\<user>\.cache\huggingface\hub\models--Systran--faster-whisper-base`
-     - macOS: `~/.cache/huggingface/hub/models--Systran--faster-whisper-base`
-   - Weight files: `model.bin` (~145MB for `base`), `config.json`, `tokenizer.json`, `vocabulary.txt`.
+   - Whisper models run on `faster-whisper` (CTranslate2): `base` is bundled, `small`/`medium` and accuracy mode (`large-v3-turbo`, NVIDIA GPU only) are optional.
+   - `STTEngine.resolve_model_path` looks in `FLOWPILOT_MODEL_DIR`, then the bundled `models/` folder (`_internal/models` in a packaged build), then the project's `models/` folder. It does not read the Hugging Face cache. Downloaded models go to `%USERPROFILE%\.flowpilot\models`.
+   - Whisper `base` weight files: `model.bin` (~145MB), `config.json`, `tokenizer.json`, `vocabulary.txt`.
+   - English can instead run on `parakeet-en` (`engine/parakeet_engine.py`): one GGUF file (`parakeet-unified-en-0.6b-Q8_0.gguf`, 731 MB) in `.flowpilot\models\parakeet-unified-en-0.6b`, run by transcribe.cpp on Vulkan or the CPU. While recording, a feeder sends new 16 kHz audio to a transcribe.cpp stream every 0.25 s (`StreamFeeder`, `AudioRecorder.get_pcm16k_since`), so at stop only the last moment is decoded. Any Parakeet failure falls back to Whisper.
 2. **First-Run Behavior:**
    - The current runtime loads with `local_files_only=True`. If weights are missing, model loading fails with provisioning guidance; it does not download them during dictation.
    - Provision the selected model explicitly on a connected setup machine as described in [QUICKSTART.md](../../QUICKSTART.md#running-current-source), or transfer a complete verified model directory/cache through an approved offline process. An empty cache directory is insufficient.

@@ -26,6 +26,8 @@ FlowPilot has working dictation, formatting, recovery, model setup, and desktop 
 ## What it does
 
 - Transcribes locally using faster-whisper. Current source detects CUDA when available and falls back to CPU INT8; downloaded releases may use different device defaults.
+- Optional English model `parakeet-en` (NVIDIA Parakeet Unified EN through transcribe.cpp, on any GPU via Vulkan or on the CPU) transcribes while you speak. It is a 731 MB download in Settings; Whisper still handles other languages.
+- Optional accuracy mode (Whisper large-v3-turbo) on an NVIDIA GPU.
 - Offers optional local Tamil specialist recognition and explicit model downloads in Settings. Model downloads require a network connection during setup; dictation does not download models.
 - Cleans text with deterministic formatting and FactGuard checks for critical facts. Recognition and formatting can still make mistakes.
 - Inserts at the active cursor with focus checks. Results distinguish confirmed text, sent but unverified input, and failed delivery with recovery.
@@ -101,7 +103,7 @@ npm test
 
 The runner prints its suite count and separates passes, skips, and failures. Release verification adds `--require-all` and requires an interactive Windows desktop, microphone, local models, and a freshly built matching executable. Headless checks and an older binary do not verify a new release.
 
-See [known issues](docs/testing/flowpilot_known_issues.md), the [benchmark protocol](docs/testing/FLOWPILOT_BENCHMARK_PROTOCOL.md), and [trust and evidence](TRUST.md). No paired benchmark in this cleanup establishes superiority over Handy or Wispr Flow.
+See [known issues](docs/testing/flowpilot_known_issues.md), the [benchmark protocol](docs/testing/FLOWPILOT_BENCHMARK_PROTOCOL.md), and [trust and evidence](TRUST.md). Against Handy on 20 held-out clips, `parakeet-en` matched its accuracy and delivered text sooner with less memory; the bundled default (Whisper base) is less accurate and slower than Handy ([comparison](docs/evaluation/OPEN_SOURCE_COMPARISON_2026-12-11.md)). No valid paired result against Wispr Flow exists yet.
 
 ## Documentation and contributions
 
