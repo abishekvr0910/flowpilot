@@ -2,9 +2,25 @@
 
 Publication status checked 2026-11-14. The latest published application release is [v3.1.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.1.3). Its installer SHA-256 is `8930e37fdcf55854aaf22fa9885f43779219ddb379bbb7798e7a498125c3632e`; its ZIP SHA-256 is `4a17a2cec7494c1ac2d1aade42f4580666f89c12dcbf1f95abf40950ab8180c3`. Both are unsigned according to their release notes.
 
-The 3.2.x entries below are local build records, not published GitHub releases. The newest `v3.2.3` record reflects the local rebuild from `672266b`, which passed the interactive Windows desktop gate but is not yet code signed or published; earlier 3.2.0–3.2.2 entries are prior local build records whose binary bytes were not revalidated. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
+The 3.2.x entries below are local build records, not published GitHub releases. The newest `v3.2.3` record reflects the local rebuild from `e6215ba`, whose desktop gate is still to be rerun; the installed build is `672266b`, which passed the gate. Neither is code signed or published; earlier 3.2.0–3.2.2 entries are prior local build records whose binary bytes were not revalidated. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
 
-## Local build record: v3.2.3, Windows x64 (unpublished candidate — 2026-12-11 rebuild at `672266b`)
+## Local build record: v3.2.3, Windows x64 (unpublished candidate — 2026-12-11 rebuild at `e6215ba`)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source | `feat/v323-runtime-fixes-and-release` at `e6215ba`: Office/Notepad focus fix, prompt-glossary echo removal, list-marker capitalization, early pre-decoding restored |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`287,551,316` bytes) |
+| Portable ZIP SHA-256 | `AC110701FE831B02AFF31C13A5BCDFC01F5EB6013183AD9B90E264C8A0FE3698` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`231,934,905` bytes) |
+| Installer SHA-256 | `2E1D73ABA3BBCC122250C04E3C2AC4B6291462DADC04E9E5694F446AF5634917` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,712,872` bytes) |
+| Packaged EXE SHA-256 | `7DA2A8C07C8F4EF140AFF69966D94CE1BC9637B1D5B0DA1EFD8E417DE1A62791` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`). See [code signing](CODE_SIGNING.md). |
+| Observed verification | Frozen self-test passed. Benchmarked against Handy ([comparison](../evaluation/OPEN_SOURCE_COMPARISON_2026-12-11.md)). The `--require-all` desktop gate was stopped by low system memory after 5 of 86 suites (all 5 passed); it must be rerun before this build is installed. |
+| Still open | Desktop gate rerun, install, manual 7-app trials, Wispr Flow head-to-head, code signing, PR approval. |
+
+## Local build record: v3.2.3, Windows x64 (installed 2026-12-11 rebuild at `672266b`)
 
 | Item | Value |
 | --- | --- |

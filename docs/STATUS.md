@@ -1,5 +1,30 @@
 # FlowPilot project status
 
+## Delta Update (Verified 2026-12-11, cross-app fixes and open-source comparison)
+
+- **Fixed: dictation lost in Word and Notepad when FlowPilot brought them forward.** The
+  foreground bypass tapped Alt on its own, which opened Word's ribbon shortcuts and Notepad's
+  menu, so the paste went into the ribbon. A mask key between Alt down and up fixes it
+  (`a2e7196`). Cross-app check from source: Notepad, Word and Git Bash 6/6.
+- **Cross-app harness:** it now finds only the current run's windows; a leftover Git Bash window
+  from an earlier run had been receiving the input (`1223b5d`).
+- **Compared with Handy v0.10.3** (the most-used open-source offline dictation app) on 20 held-out
+  FLEURS clips: [report](evaluation/OPEN_SOURCE_COMPARISON_2026-12-11.md).
+  - **Delivery:** 20/20 for both.
+  - **Accuracy:** FlowPilot's accuracy mode ties Handy (per-clip 4–4, 12 ties). The default
+    (Whisper base) is behind, at about 10.3% vs 5.0% WER.
+  - **Latency:** Handy is faster, about 250 ms vs about 525 ms (default) and about 900 ms
+    (accuracy mode).
+  - **Memory:** Handy uses less, 230 vs about 845 MB working set.
+- **Fixed during the comparison:** a prompt-glossary echo in accuracy mode (`ce28489`), and
+  capitalization after list markers (`d574bd5`). A latency change made things worse and was
+  reverted (`53ca3f6` → `e6215ba`): pre-decodes keep a laptop GPU out of its idle clock state.
+- **Build `e6215ba`:** exe `7DA2A8C0…`, Setup `2E1D73AB…`; self-test passed. The desktop gate run
+  was stopped at suite 6 of 86 by low system memory (5 passed, none failed). It is not installed;
+  the installed build is still `672266b`.
+- **Wispr Flow head-to-head not run:** Wispr's saved microphone is still the headset, and a probe
+  showed it transcribing room audio, not the test clip.
+
 ## Delta Update (Verified 2026-12-11, accuracy mode and local summaries)
 
 - **GPU accuracy mode (opt-in):** `large-v3-turbo` on an NVIDIA GPU. Real-voice corpus,
