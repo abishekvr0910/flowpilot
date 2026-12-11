@@ -2,7 +2,7 @@
 
 This page distinguishes published releases from work on `master`. Check [GitHub Releases](https://github.com/abishekvr0910/flowpilot/releases) for downloadable artifacts and [GitHub Actions](https://github.com/abishekvr0910/flowpilot/actions/workflows/ci.yml) for current verification status.
 
-## Unreleased (after 3.2.3)
+## v3.2.4 — December 11, 2026
 
 - **Setup wizard:** the microphone test works with microphones that accept only 48 kHz, which includes many built-in laptop ones (it showed "Microphone Error" before). On a PC with a graphics chip it can use, the wizard offers the Parakeet English model; the download goes on after setup and FlowPilot switches to it when it is ready. Steps 4 and 5 show their text again, and the wizard matches the rest of the app.
 - **Readable screens:** the Insights cards, the dictionary and snippet tables, colored buttons and the "Words and snippets" settings were cut off, overlapping or nearly invisible in the light theme. "&" no longer disappears from buttons and tabs, and shortcuts read "Ctrl+Shift+Space".

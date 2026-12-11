@@ -1,7 +1,7 @@
 # FlowPilot Privacy Policy & Architecture Disclosure
 
 **Last reviewed:** November 14, 2026<br/>
-**Scope:** Version 3.2.3 source and follow-up runtime hardening. The latest published download checked on this date is v3.1.3; source changes do not update existing binaries.
+**Scope:** Version 3.2.4. The latest published download is v3.2.4; source changes do not update existing binaries.
 
 ---
 
