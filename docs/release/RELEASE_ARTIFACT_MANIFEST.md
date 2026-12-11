@@ -1,10 +1,26 @@
 # FlowPilot release artifact manifest
 
-Publication status checked 2026-12-11. The latest published application release is [v3.2.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.3), built from the app code at `d85d0be` (first record below). Its installer SHA-256 is `e2d945cfa282a32b3f1817c2835f0812bf5c89dfc7b243f96211163c73cde3d2`; its ZIP SHA-256 is `58fc3379a1448c66c0bbbd15f1a6cb6a0972be14f2851ffe27709658438ae3c8`. Both are unsigned.
+Publication status checked 2026-12-11. The latest published application release is [v3.2.4](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.4), built at `cc72cc9` (first record below). Its installer SHA-256 is `a82786e451e0b1297b1888dfcfdce985030251a85fba446d7342689efb060cb3`; its ZIP SHA-256 is `f5b7de7660d59c18aa8fd620687e83c51d633c53ae5b09461c647da1b64e5dff`. Both are unsigned. [v3.2.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.3) was published earlier the same day from `d85d0be` (second record).
 
-The first 3.2.3 record below is the published build. The other 3.2.x entries are local build records whose bytes were not published. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
+The v3.2.4 record and the first v3.2.3 record below are published builds. The other 3.2.x entries are local build records whose bytes were not published. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
 
-## Local build record: v3.2.3, Windows x64 (installed 2026-12-11 rebuild at `d85d0be`)
+## Published build record: v3.2.4, Windows x64 (2026-12-11, built at `cc72cc9`)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source | `fix/polish-3.2.4` at `cc72cc9` (PR #22). Later commits on that branch change only documents and the installer script's checksum file, not the app. |
+| Portable ZIP | `FlowPilot-v3.2.4-windows-x64.zip` (`305,979,644` bytes, `101` notice files, CRC passed) |
+| Portable ZIP SHA-256 | `F5B7DE7660D59C18AA8FD620687E83C51D633C53AE5B09461C647DA1B64E5DFF` |
+| Installer EXE | `FlowPilot-Setup-v3.2.4.exe` (`237,923,830` bytes / `226.90 MB`) |
+| Installer SHA-256 | `A82786E451E0B1297B1888DFCFDCE985030251A85FBA446D7342689EFB060CB3` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,835,976` bytes, `FileVersion` `3.2.4.0`) |
+| Packaged EXE SHA-256 | `AA7236C6DB70F9F63DF5E694BD7AF6B28E8AACD4AED22D5B95DB659C65A07E4C` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`). See [code signing](CODE_SIGNING.md). |
+| Observed verification | Frozen self-test passed. Interactive `--require-all` desktop gate with this build: **`89 total, 89 passed, 0 skipped, 0 failed`** (`205.82s`). Silent upgrade from 3.2.3 exited 0, kept the settings file unchanged, and the installed exe hash matches; the installed app's self-test passed. |
+| Not done for this build | The manual 7-app check (last done on the 3.2.3 build), a Wispr Flow head-to-head, code signing. |
+
+## Published build record: v3.2.3, Windows x64 (2026-12-11 rebuild at `d85d0be`)
 
 | Item | Value |
 | --- | --- |

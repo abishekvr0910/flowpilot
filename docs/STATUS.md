@@ -1,12 +1,15 @@
 # FlowPilot project status
 
-## Delta Update (Verified 2026-12-11, after the 3.2.3 release)
+## Delta Update (Verified 2026-12-11, 3.2.4)
 
-- **v3.2.3 is published** (PR #20 merged as `0310d9b`). Its installer and ZIP are the `d85d0be` build (Setup `E2D945CF…`).
+- **v3.2.4 replaces 3.2.3 as the download** (PR #22, built at `cc72cc9`, Setup `A82786E4…`). With that build
+  the interactive `--require-all` gate passed 89/89 (205.82 s), and a silent upgrade from 3.2.3 kept the settings.
+  Hashes are in the [artifact manifest](release/RELEASE_ARTIFACT_MANIFEST.md). Still unsigned.
+- **v3.2.3** was published earlier the same day (PR #20 merged as `0310d9b`) from the `d85d0be` build (Setup `E2D945CF…`).
 - **First-run review of that release** found problems a new user meets at once: the wizard's microphone
   test failed on 48 kHz-only microphones, two wizard boxes were empty, the Insights cards were
   unreadable, and tables had near-white text on white. Fixed in source with rendering tests for both
-  themes (`tests/test_ui_polish.py`); the published download still has them.
+  themes (`tests/test_ui_polish.py`); 3.2.4 ships the fixes.
 - **The English model is offered during setup** where a graphics chip makes it fast. A real 731 MB
   download started in the wizard finished after setup closed and switched the model on by itself.
 - **The CI failure on `6b26a32` was a real bug:** an edited transform script kept running its old version
@@ -219,9 +222,9 @@ their completion labels do not establish the state of newer source or binaries.
 | --- | --- |
 | Baseline `master` | `4785a8862eedd3b9ef67fe341baab30925c86b12` (PR #19 merged cleanup, version `3.2.2` before `3.2.3` bump) |
 | Post-merge `master` desktop gate | `73 total, 73 passed, 0 skipped, 0 failed` (`342.01s`, `--require-all`, `interactive_desktop: true`) on `4785a88` ([post-merge evidence](reviews/evidence/2026-11-14-postmerge-desktop-gate.json)) |
-| Latest published application download | [v3.2.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.3), published 2026-12-11, unsigned installer and ZIP |
-| 3.2.0 / 3.2.1 / 3.2.2 / 3.2.3 artifacts | Local build records in the manifest; no corresponding published GitHub release found on the review date |
-| Active candidate branch | `feat/v323-runtime-fixes-and-release` (`3.2.3` source); unsigned Windows x64 pilot build rebuilt from `1bd9337` (PR #20 review fixes) on 2026-11-15, and the interactive `--require-all` gate passed on that commit with the rebuilt bundle (`74/74` — [evidence](reviews/evidence/2026-11-15-v323-1bd9337-desktop-gate.json)); hosted CI run `43720284097` succeeded on the same commit; requires the manual application matrix, PR approval, and signing before public release |
+| Latest published application download | [v3.2.4](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.4), published 2026-12-11, unsigned installer and ZIP |
+| 3.2.0 / 3.2.1 / 3.2.2 artifacts | Local build records in the manifest; no corresponding published GitHub release found on the review date |
+| Candidate branch on 2026-11-15 | `feat/v323-runtime-fixes-and-release` (`3.2.3` source); unsigned Windows x64 pilot build rebuilt from `1bd9337` (PR #20 review fixes) on 2026-11-15, and the interactive `--require-all` gate passed on that commit with the rebuilt bundle (`74/74` — [evidence](reviews/evidence/2026-11-15-v323-1bd9337-desktop-gate.json)); hosted CI run `43720284097` succeeded on the same commit; requires the manual application matrix, PR approval, and signing before public release |
 | Handy reference | Source at `aca8985190c3ad7f361d8a80cb30f179513ed690` (v0.10.1); [comparison and sources](research/HANDY_SOURCE_REVIEW_2026-11-14.md) |
 
 The [artifact manifest](release/RELEASE_ARTIFACT_MANIFEST.md) preserves older build
@@ -302,12 +305,12 @@ not part of this run.
 
 ## Next work, in order
 
-1. Get PR #20 approved (`master` requires one approving review). Hosted CI is green on the PR head.
+1. Repeat the manual 7-app check on the 3.2.4 build (last done on 3.2.3).
 2. Run a valid Wispr Flow head-to-head: Wispr's own microphone setting must be `CABLE Output`, confirmed in its config and by a 2-clip probe ([procedure](testing/WISPR_FLOW_HEAD_TO_HEAD.md)). Until then nothing can be said about FlowPilot against Wispr.
 3. Close the out-of-the-box gap with Handy: the bundled default (Whisper base) is less accurate and slower than Handy; `parakeet-en` matches it but is a separate 731 MB download.
 4. Expand consented speech evaluation across speakers, languages, spontaneous speech and noise. Report model, host, corpus, errors, fact preservation and correction time separately; take latency claims to 100+ paired trials.
 5. Implement external editing only with verified document revision, selection/range, and post-edit checks. Do not re-enable it by accepting a caller-supplied label.
-6. Sign the installed `d85d0be` build (`FlowPilot.exe` and `FlowPilot-Setup-v3.2.3.exe`) with Authenticode, re-record the SHA-256 checksums (signing changes the bytes), and publish. Rebuild and re-gate first if the source changes again.
+6. Get an Authenticode certificate and sign `FlowPilot.exe` and the installer in the next release. Signing changes the bytes, so record new SHA-256 checksums.
 
 Historical branches and releases were inspected, not deleted. The absence of a
 current file does not prove sensitive material was erased from Git history. No
