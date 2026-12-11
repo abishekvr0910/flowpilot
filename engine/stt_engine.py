@@ -4,6 +4,7 @@ import io
 import os
 import sys
 import logging
+import re
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -181,6 +182,41 @@ def _has_cuda_runtime_libs() -> bool:
 #: Minimum voiced audio before a pause checkpoint may be pre-decoded.
 #: Below this the prefix is silence (or a click), which Whisper turns into words.
 MIN_CHECKPOINT_VOICED_SEC = 0.4
+
+_PROMPT_GLOSSARY_RE = re.compile(r"(?:technical\s+)?glossary(?:\s*&\s*proper\s+nouns)?\s*:\s*(.+)$",
+                                 re.IGNORECASE | re.DOTALL)
+_ECHO_LABEL_RE = re.compile(r"\s*(?:technical\s+)?glossary(?:\s*&\s*proper\s+nouns)?\s*[:,.]?\s*", re.IGNORECASE)
+_ECHO_ITEM_RE = re.compile(r"([^,.]+?)\s*[,.]\s*")
+
+
+def strip_glossary_echo(text: str, prompt: Optional[str]) -> str:
+    """Remove a leading echo of the prompt's glossary ("glossary, GraphQL, ...").
+
+    Whisper treats the prompt as preceding text, and larger models sometimes continue it
+    when the recording starts quietly. Only an echo that begins with the glossary label is
+    removed, together with the glossary terms that follow it; dictation that merely starts
+    with one of the terms is left alone.
+    """
+    if not text or not prompt:
+        return text
+    found = _PROMPT_GLOSSARY_RE.search(prompt)
+    if not found:
+        return text
+    terms = {t.strip().rstrip(".").strip().lower() for t in found.group(1).split(",") if t.strip()}
+    lead = _ECHO_LABEL_RE.match(text)
+    if not lead or not text[:lead.end()].strip():
+        return text
+    rest = text[lead.end():]
+    while rest:
+        item = _ECHO_ITEM_RE.match(rest)
+        if item and item.group(1).strip().lower() in terms:
+            rest = rest[item.end():]
+            continue
+        if rest.strip().rstrip(".").strip().lower() in terms:
+            rest = ""
+        break
+    return rest.strip()
+
 
 #: The optional accuracy model. It runs only on an NVIDIA GPU; on the CPU it takes
 #: 8-12 s per utterance, so without a usable GPU FlowPilot uses the bundled base model.
@@ -777,6 +813,10 @@ class STTEngine:
                     raise e
 
             full_text = " ".join([segment.text for segment in segment_list]).strip()
+            echo_free = strip_glossary_echo(full_text, initial_prompt)
+            if echo_free != full_text:
+                logger.info("[STT] Removed a prompt glossary echo from the transcript.")
+                full_text = echo_free
             detected_language = info.language if hasattr(info, "language") else "unknown"
 
             return {
