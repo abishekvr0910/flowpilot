@@ -212,7 +212,7 @@ def test_meeting_workspace_keeps_recording_controls_in_bounds(dashboard):
     QApplication.processEvents()
     meetings = dashboard.notetaker_view
     assert [meetings.workspace_tabs.tabText(i) for i in range(3)] == [
-        "Library", "Live transcript", "Notes & actions"]
+        "Library", "Live transcript", "Notes && actions"]  # "&&" is how Qt shows one "&"
     assert meetings.btn_record.isVisible()
     assert meetings.btn_record.mapTo(meetings, QPoint(meetings.btn_record.width(), 0)).x() <= meetings.width()
     assert dashboard.sidebar_scroll.isVisible()

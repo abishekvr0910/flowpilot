@@ -1,10 +1,11 @@
 """
 Feature 28: FlowPilot First-Run Local Setup Wizard
-Provides an interactive 4-step onboarding flow:
+Five steps:
 1. Microphone selection and live audio level test
-2. Local STT model verification (100% offline, zero network egress)
+2. Speech model: the included one, and the recommended English download
 3. Primary language selection (LanguageRegistry integration)
-4. Practice dictation trial and paste recovery demonstration
+4. Dictation shortcut and trigger mode
+5. Practice dictation and paste recovery
 """
 
 import os
@@ -30,7 +31,10 @@ from engine.config import load_config, save_config
 from engine.language_registry import LanguageRegistry
 from engine.stt_engine import STTEngine
 from engine.hotkey_service import Win32HotkeyService
-from ui.workspace_style import guard_wheel_events
+from ui.workspace_style import (
+    guard_wheel_events, harmonize_legacy_styles, label, shortcut_text, surface, workspace_style,
+)
+from engine.parakeet_engine import PARAKEET_MODEL_ID
 
 try:
     import sounddevice as sd
@@ -39,8 +43,14 @@ except ImportError:
     HAS_SD = False
 
 
+#: Languages that need the multilingual small model instead of the included base model.
+SMALL_MODEL_LANGUAGES = ("hi", "ta", "ml", "pl")
+
+
 class SetupWizardDialog(QDialog):
     setup_completed = Signal(dict)
+    #: A model download ended after the wizard closed: (config to apply or {}, message).
+    background_model_result = Signal(dict, str)
 
     def __init__(self, parent=None, config: Optional[dict] = None):
         super().__init__(parent)
@@ -53,81 +63,17 @@ class SetupWizardDialog(QDialog):
         self._mic_testing = False
         self._current_level = 0.0
         self._wizard_download_size = "small"
+        self._english_worker = None
+        self._setup_finished = False
 
         self._init_styles()
         self._init_ui()
+        harmonize_legacy_styles(self, self._theme, include_root=False)
         guard_wheel_events(self)
 
     def _init_styles(self):
-        self.setStyleSheet("""
-            QDialog {
-                background-color: #0B0F19;
-                color: #F8FAFC;
-                font-family: 'Segoe UI', -apple-system, sans-serif;
-            }
-            QLabel {
-                color: #F8FAFC;
-            }
-            QFrame#Card {
-                background-color: #0F172A;
-                border: 1px solid #1E293B;
-                border-radius: 10px;
-                padding: 16px;
-            }
-            QPushButton {
-                background-color: #2563EB;
-                color: #FFFFFF;
-                font-weight: 600;
-                font-size: 13px;
-                padding: 9px 18px;
-                border-radius: 6px;
-                border: none;
-            }
-            QPushButton:hover {
-                background-color: #1D4ED8;
-            }
-            QPushButton:pressed {
-                background-color: #1E40AF;
-            }
-            QPushButton#BtnSecondary {
-                background-color: #1E293B;
-                color: #CBD5E1;
-                border: 1px solid #334155;
-            }
-            QPushButton#BtnSecondary:hover {
-                background-color: #334155;
-            }
-            QComboBox {
-                background-color: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
-                border-radius: 6px;
-                padding: 8px 12px;
-                font-size: 13px;
-            }
-            QComboBox::drop-down {
-                border: none;
-            }
-            QProgressBar {
-                background-color: #1E293B;
-                border: 1px solid #334155;
-                border-radius: 6px;
-                height: 14px;
-                text-align: center;
-            }
-            QProgressBar::chunk {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #38BDF8);
-                border-radius: 5px;
-            }
-            QTextEdit {
-                background-color: #1E293B;
-                color: #F8FAFC;
-                border: 1px solid #334155;
-                border-radius: 8px;
-                padding: 10px;
-                font-size: 13px;
-            }
-        """)
+        self._theme = self.config.get("ui_theme", "sand")
+        self.setStyleSheet(workspace_style(self._theme))
 
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -137,19 +83,17 @@ class SetupWizardDialog(QDialog):
         # Header with branding & step indicator
         header_box = QHBoxLayout()
         title_box = QVBoxLayout()
-        self.lbl_title = QLabel("Welcome to FlowPilot")
-        self.lbl_title.setStyleSheet("font-size: 20px; font-weight: bold; color: #38BDF8;")
-        self.lbl_subtitle = QLabel("100% Offline Local Dictation & Meeting Intelligence")
-        self.lbl_subtitle.setStyleSheet("font-size: 12px; color: #94A3B8;")
+        self.lbl_title = label("Welcome to FlowPilot", "title")
+        self.lbl_subtitle = label("Set up dictation in five short steps.")
         title_box.addWidget(self.lbl_title)
         title_box.addWidget(self.lbl_subtitle)
         header_box.addLayout(title_box)
 
         header_box.addStretch()
 
-        self.lbl_step_indicator = QLabel("Step 1 of 5")
-        self.lbl_step_indicator.setStyleSheet("font-size: 12px; font-weight: bold; color: #10B981; background: #064E3B; padding: 4px 10px; border-radius: 12px;")
-        header_box.addWidget(self.lbl_step_indicator)
+        self.lbl_step_indicator = label("Step 1 of 5", "eyebrow")
+        self.lbl_step_indicator.setWordWrap(False)
+        header_box.addWidget(self.lbl_step_indicator, 0, Qt.AlignTop | Qt.AlignRight)
         main_layout.addLayout(header_box)
 
         # Wizard Pages Container
@@ -184,7 +128,8 @@ class SetupWizardDialog(QDialog):
         self.btn_back.clicked.connect(self._on_back)
         self.btn_back.setEnabled(False)
 
-        self.btn_next = QPushButton("Next: Verify Model →")
+        self.btn_next = QPushButton("Next: Speech model →")
+        self.btn_next.setObjectName("primaryBtn")
         self.btn_next.clicked.connect(self._on_next)
 
         btn_layout.addWidget(self.btn_back)
@@ -199,38 +144,28 @@ class SetupWizardDialog(QDialog):
 
     # --- Step 1: Microphone ---
     def _build_mic_step(self) -> QWidget:
-        card = QFrame()
-        card.setObjectName("Card")
-        layout = QVBoxLayout(card)
-        layout.setSpacing(14)
+        card, layout = surface()
 
-        h1 = QLabel("1. Choose & Test Your Microphone")
-        h1.setStyleSheet("font-size: 15px; font-weight: bold; color: #F8FAFC;")
-        layout.addWidget(h1)
-
-        desc = QLabel("FlowPilot reads audio directly from your default Windows audio hardware using WASAPI. Audio never leaves your physical PC.")
-        desc.setWordWrap(True)
-        desc.setStyleSheet("font-size: 12px; color: #94A3B8; line-height: 1.4;")
-        layout.addWidget(desc)
-
-        layout.addWidget(QLabel("Input Audio Device:"))
+        layout.addWidget(label("1. Choose and test your microphone", "section"))
+        layout.addWidget(label("Your speech is processed on this PC and never uploaded."))
+        layout.addWidget(QLabel("Microphone"))
         self.combo_mics = QComboBox()
         self._populate_mics()
         layout.addWidget(self.combo_mics)
 
-        layout.addWidget(QLabel("Live Audio Volume Meter:"))
+        layout.addWidget(QLabel("Volume"))
         self.mic_progress = QProgressBar()
         self.mic_progress.setRange(0, 100)
         self.mic_progress.setValue(0)
+        self.mic_progress.setTextVisible(False)
+        self.mic_progress.setFixedHeight(14)
         layout.addWidget(self.mic_progress)
 
-        self.btn_test_mic = QPushButton("🎤 Start Microphone Test")
-        self.btn_test_mic.setObjectName("BtnSecondary")
+        self.btn_test_mic = QPushButton("Start microphone test")
         self.btn_test_mic.clicked.connect(self._toggle_mic_test)
-        layout.addWidget(self.btn_test_mic)
+        layout.addWidget(self.btn_test_mic, alignment=Qt.AlignLeft)
 
-        self.lbl_mic_status = QLabel("Click 'Start Microphone Test' and speak to verify audio input.")
-        self.lbl_mic_status.setStyleSheet("font-size: 11px; color: #64748B;")
+        self.lbl_mic_status = label("Start the test and say a few words.")
         layout.addWidget(self.lbl_mic_status)
 
         layout.addStretch()
@@ -243,17 +178,10 @@ class SetupWizardDialog(QDialog):
     def _toggle_mic_test(self):
         if self._mic_testing:
             self._stop_mic_test()
-            self.btn_test_mic.setText("🎤 Start Microphone Test")
-            self.btn_test_mic.setObjectName("BtnSecondary")
             self.lbl_mic_status.setText("Microphone test stopped.")
-            self.lbl_mic_status.setStyleSheet("font-size: 11px; color: #64748B;")
-        else:
-            started = self._start_mic_test()
-            if started:
-                self.btn_test_mic.setText("⏹ Stop Microphone Test")
-                self.btn_test_mic.setStyleSheet("background-color: #DC2626; color: white;")
-                self.lbl_mic_status.setText("Speaking now should cause the green volume meter to move.")
-                self.lbl_mic_status.setStyleSheet("font-size: 11px; color: #10B981; font-weight: 600;")
+        elif self._start_mic_test():
+            self.btn_test_mic.setText("Stop microphone test")
+            self.lbl_mic_status.setText("Speak now. The bar should move with your voice.")
 
     def _start_mic_test(self) -> bool:
         if not HAS_SD:
@@ -273,12 +201,7 @@ class SetupWizardDialog(QDialog):
                 rms = np.sqrt(np.mean(indata**2))
                 self._current_level = float(rms)
 
-            self._mic_stream = sd.InputStream(
-                samplerate=16000,
-                channels=1,
-                device=dev_idx,
-                callback=audio_cb
-            )
+            self._mic_stream = self._open_test_stream(dev_idx, audio_cb)
             self._mic_stream.start()
             self._mic_testing = True
             self.meter_timer.start()
@@ -287,8 +210,31 @@ class SetupWizardDialog(QDialog):
             QMessageBox.critical(self, "Microphone Error", f"Could not access selected microphone:\n{e}")
             return False
 
+    @staticmethod
+    def _open_test_stream(device, callback):
+        """Open the microphone the way dictation does: 16 kHz first, then its own format.
+
+        Many built-in microphones accept only 48 kHz through WASAPI.
+        """
+        try:
+            return sd.InputStream(samplerate=16000, channels=1, device=device, callback=callback)
+        except Exception as first_error:
+            try:
+                info = sd.query_devices(device, "input")
+                rate = int(info.get("default_samplerate") or 0)
+                most = int(info.get("max_input_channels") or 1)
+            except Exception:
+                raise first_error
+            for channels in dict.fromkeys((1, min(2, most))):
+                try:
+                    return sd.InputStream(samplerate=rate, channels=channels, device=device, callback=callback)
+                except Exception:
+                    continue
+            raise first_error
+
     def _stop_mic_test(self):
         self._mic_testing = False
+        self.btn_test_mic.setText("Start microphone test")
         self.meter_timer.stop()
         if self._mic_stream:
             try:
@@ -306,63 +252,120 @@ class SetupWizardDialog(QDialog):
 
     # --- Step 2: Offline STT Model ---
     def _build_model_step(self) -> QWidget:
-        card = QFrame()
-        card.setObjectName("Card")
-        layout = QVBoxLayout(card)
-        layout.setSpacing(14)
+        card, layout = surface()
 
-        h2 = QLabel("2. Verified Local Speech-to-Text Model")
-        h2.setStyleSheet("font-size: 15px; font-weight: bold; color: #F8FAFC;")
-        layout.addWidget(h2)
+        layout.addWidget(label("2. Speech model", "section"))
+        layout.addWidget(label("FlowPilot turns speech into text on this PC. No account, API key or internet connection is needed to dictate."))
 
-        desc = QLabel("FlowPilot runs bundled Faster-Whisper base or small model weights on your CPU using INT8. Speech transcription needs no API key or cloud connection.")
-        desc.setWordWrap(True)
-        desc.setStyleSheet("font-size: 12px; color: #94A3B8; line-height: 1.4;")
-        layout.addWidget(desc)
+        base_path = STTEngine.resolve_model_path("base")
+        base_found = os.path.isfile(os.path.join(base_path, "model.bin"))
+        included, included_layout = surface("heroSurface")
+        included_layout.setSpacing(6)
+        included_layout.addWidget(QLabel("Included: Whisper base"))
+        self.lbl_base_status = label(
+            "✓ Ready. Works in many languages, on an NVIDIA GPU when there is one and on the processor otherwise."
+            if base_found else "The included model file is missing. Reinstall FlowPilot to restore it.")
+        self.lbl_base_status.setToolTip(base_path)
+        included_layout.addWidget(self.lbl_base_status)
+        layout.addWidget(included)
 
-        resolved_path = STTEngine.resolve_model_path("base")
-        exists = os.path.isfile(os.path.join(resolved_path, "model.bin"))
-
-        info_box = QFrame()
-        info_box.setStyleSheet("background-color: #1E293B; border-radius: 8px; padding: 12px;")
-        ib_layout = QVBoxLayout(info_box)
-        ib_layout.setSpacing(8)
-
-        lbl_m1 = QLabel(f"• Model Architecture: Faster-Whisper base (74M parameters, INT8 CPU)")
-        lbl_m1.setStyleSheet("font-size: 12px; color: #E2E8F0;")
-        lbl_m2 = QLabel(f"• Resolved Location: {resolved_path}")
-        lbl_m2.setStyleSheet("font-size: 11px; color: #94A3B8;")
-        lbl_m3 = QLabel("• Speech model runs locally; no network connection is required")
-        lbl_m3.setStyleSheet("font-size: 12px; color: #10B981; font-weight: 600;")
-        lbl_m4 = QLabel(f"• Offline Status: {'✓ Local Model Found & Verified' if exists else '⚠ Model Pending'}")
-        lbl_m4.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {'#10B981' if exists else '#F59E0B'};")
-
-        ib_layout.addWidget(lbl_m1)
-        ib_layout.addWidget(lbl_m2)
-        ib_layout.addWidget(lbl_m3)
-        ib_layout.addWidget(lbl_m4)
-        layout.addWidget(info_box)
-
+        self.english_box = self._build_english_offer()
+        layout.addWidget(self.english_box)
         layout.addStretch()
         return card
 
+    def _build_english_offer(self) -> QWidget:
+        """The recommended English model, offered only where a graphics chip makes it fast."""
+        from engine import parakeet_engine
+        box, box_layout = surface("heroSurface")
+        box_layout.setSpacing(6)
+        box_layout.addWidget(QLabel("Recommended for English: Parakeet"))
+        self.lbl_english_status = label("")
+        box_layout.addWidget(self.lbl_english_status)
+
+        row = QHBoxLayout()
+        self.btn_download_english = QPushButton(f"Download ({parakeet_engine.MODEL_BYTES / 1e6:.0f} MB)")
+        self.btn_download_english.clicked.connect(self._start_english_download)
+        self.btn_cancel_english = QPushButton("Cancel")
+        self.btn_cancel_english.clicked.connect(self._cancel_english_download)
+        self.btn_cancel_english.setVisible(False)
+        self.progress_english = QProgressBar()
+        self.progress_english.setRange(0, 100)
+        self.progress_english.setFixedHeight(14)
+        self.progress_english.setTextVisible(False)
+        self.progress_english.setVisible(False)
+        row.addWidget(self.btn_download_english)
+        row.addWidget(self.progress_english, 1)
+        row.addWidget(self.btn_cancel_english)
+        row.addStretch()
+        box_layout.addLayout(row)
+
+        installed = STTEngine.is_model_available(PARAKEET_MODEL_ID)
+        self._show_english_installed(installed)
+        box.setVisible(installed or parakeet_engine.gpu_available())
+        return box
+
+    def _show_english_installed(self, installed: bool) -> None:
+        self.btn_download_english.setVisible(not installed)
+        self.lbl_english_status.setText(
+            "✓ Installed. FlowPilot uses it when your language is English." if installed else
+            "About 40% fewer mistakes than the included model in our 20-clip English test, and the text appears sooner "
+            "after you stop. You can go on with setup while it downloads. By NVIDIA, under the NVIDIA Open Model License.")
+
+    def _start_english_download(self):
+        from engine.model_downloader import ModelDownloadWorker
+        self.btn_download_english.setVisible(False)
+        self.progress_english.setValue(0)
+        self.progress_english.setVisible(True)
+        self.btn_cancel_english.setVisible(True)
+        self.lbl_english_status.setText("Starting the download from Hugging Face…")
+        self._english_worker = ModelDownloadWorker(size=PARAKEET_MODEL_ID)
+        self._english_worker.progress.connect(self._on_english_progress)
+        self._english_worker.download_finished.connect(self._on_english_finished)
+        self._english_worker.start()
+
+    def _cancel_english_download(self):
+        if self._english_worker is not None:
+            self._english_worker.cancel()
+        self.lbl_english_status.setText("Stopping the download…")
+
+    def _on_english_progress(self, pct, done, total, _name):
+        self.progress_english.setValue(pct)
+        self.lbl_english_status.setText(
+            f"Downloading: {done / 1e6:.0f} of {total / 1e6:.0f} MB. You can go on with setup.")
+
+    def _on_english_finished(self, success, message, _dest):
+        self.progress_english.setVisible(False)
+        self.btn_cancel_english.setVisible(False)
+        if self._setup_finished:
+            self._report_background_model(success, PARAKEET_MODEL_ID, ("en",))
+            return
+        self._show_english_installed(success)
+        if not success:
+            stopped = "cancel" in (message or "").lower()
+            self.btn_download_english.setText("Resume download" if stopped else "Try again")
+            self.lbl_english_status.setText(
+                "Download stopped. What was downloaded is kept." if stopped else f"The download failed: {message}")
+
+    def _report_background_model(self, success, size, languages):
+        """A download outlived the wizard: switch to the model unless the user chose another."""
+        if not success:
+            self.background_model_result.emit({}, "The speech model download did not finish. Continue it in Settings.")
+            return
+        config = load_config()
+        if config.get("language") in languages and config.get("local_model_size", "base") == "base":
+            config["local_model_size"] = size
+            self.background_model_result.emit(config, "The new speech model is installed and in use.")
+        else:
+            self.background_model_result.emit({}, "The new speech model is installed. Choose it in Settings.")
+
     # --- Step 3: Language Selection ---
     def _build_language_step(self) -> QWidget:
-        card = QFrame()
-        card.setObjectName("Card")
-        layout = QVBoxLayout(card)
-        layout.setSpacing(14)
+        card, layout = surface()
 
-        h3 = QLabel("3. Select Your Primary Language")
-        h3.setStyleSheet("font-size: 15px; font-weight: bold; color: #F8FAFC;")
-        layout.addWidget(h3)
-
-        desc = QLabel("FlowPilot supports multi-language transcription and real-time foreign speech translation directly on your local device.")
-        desc.setWordWrap(True)
-        desc.setStyleSheet("font-size: 12px; color: #94A3B8;")
-        layout.addWidget(desc)
-
-        layout.addWidget(QLabel("Primary Spoken Language:"))
+        layout.addWidget(label("3. Choose your language", "section"))
+        layout.addWidget(label("The language you speak most of the time. You can change it later from the tray icon or in Settings."))
+        layout.addWidget(QLabel("Spoken language"))
         self.combo_lang = QComboBox()
         for lang in LanguageRegistry.list_supported_languages():
             status_suffix = " (Experimental)" if lang.get("quality_status") == "experimental" else ""
@@ -400,8 +403,7 @@ class SetupWizardDialog(QDialog):
         self.lbl_download_status.setVisible(False)
         layout.addWidget(self.lbl_download_status)
 
-        self.chk_translate = QCheckBox("Real-Time Translation: Translate foreign speech into English text")
-        self.chk_translate.setStyleSheet("font-size: 13px; color: #E2E8F0; margin-top: 8px;")
+        self.chk_translate = QCheckBox("Translate what I say into English")
         self.chk_translate.setChecked(self.config.get("translate_to_english", False))
         layout.addWidget(self.chk_translate)
 
@@ -564,6 +566,9 @@ class SetupWizardDialog(QDialog):
 
     def _on_download_finished(self, success, message, dest):
         target_size = getattr(self, "_wizard_download_size", "small")
+        if self._setup_finished and target_size == "small":
+            self._report_background_model(success, "small", SMALL_MODEL_LANGUAGES)
+            return
         self.btn_download_model.setEnabled(True)
         if success:
             self.btn_download_model.setVisible(False)
@@ -579,28 +584,14 @@ class SetupWizardDialog(QDialog):
 
     # --- Step 4: Dictation Hotkey Setup ---
     def _build_hotkey_step(self) -> QWidget:
-        card = QFrame()
-        card.setObjectName("Card")
-        layout = QVBoxLayout(card)
-        layout.setSpacing(12)
+        card, layout = surface()
 
-        h4 = QLabel("4. Choose Your Dictation Key & Trigger Mode")
-        h4.setStyleSheet("font-size: 15px; font-weight: bold; color: #F8FAFC;")
-        layout.addWidget(h4)
-
-        desc = QLabel(
-            "FlowPilot supports customizable global shortcuts. You can pick a single key like F9 "
-            "for rapid push-to-talk, or a combination like Ctrl+Shift+Space for hands-free toggling."
-        )
-        desc.setWordWrap(True)
-        desc.setStyleSheet("font-size: 12px; color: #94A3B8; line-height: 1.4;")
-        layout.addWidget(desc)
-
-        # Mode Selection
-        layout.addWidget(QLabel("Dictation Trigger Mode:"))
+        layout.addWidget(label("4. Choose your shortcut", "section"))
+        layout.addWidget(label("It works in every app. A single key such as F9 suits holding to talk; a combination suits press to start, press to stop."))
+        layout.addWidget(QLabel("How to dictate"))
         mode_box = QHBoxLayout()
-        self.radio_toggle = QRadioButton("Toggle (Press to start, press again to stop)")
-        self.radio_ptt = QRadioButton("Push-to-Talk (Hold key while speaking)")
+        self.radio_toggle = QRadioButton("Press to start, press again to stop")
+        self.radio_ptt = QRadioButton("Hold the key while speaking")
         self.btn_group_mode = QButtonGroup(self)
         self.btn_group_mode.addButton(self.radio_toggle)
         self.btn_group_mode.addButton(self.radio_ptt)
@@ -615,7 +606,7 @@ class SetupWizardDialog(QDialog):
         layout.addLayout(mode_box)
 
         # Hotkey Selection Row
-        layout.addWidget(QLabel("Global Dictation Shortcut:"))
+        layout.addWidget(QLabel("Shortcut"))
         hk_row = QHBoxLayout()
         self.combo_hotkey = QComboBox()
         self.combo_hotkey.setEditable(True)
@@ -628,12 +619,11 @@ class SetupWizardDialog(QDialog):
             "Ctrl+F9",
             "Ctrl+Alt+D"
         ])
-        cur_hk = self.config.get("hotkey", "Ctrl+Shift+Space").replace("<", "").replace(">", "").strip()
+        cur_hk = shortcut_text(self.config.get("hotkey"))
         self.combo_hotkey.setCurrentText(cur_hk)
         hk_row.addWidget(self.combo_hotkey, 3)
 
-        self.btn_test_wizard_hk = QPushButton("Test Availability")
-        self.btn_test_wizard_hk.setStyleSheet("background-color: #0369A1;")
+        self.btn_test_wizard_hk = QPushButton("Check it is free")
         self.btn_test_wizard_hk.clicked.connect(self._test_wizard_hotkey)
         hk_row.addWidget(self.btn_test_wizard_hk, 1)
         layout.addLayout(hk_row)
@@ -641,30 +631,17 @@ class SetupWizardDialog(QDialog):
         self.lbl_wizard_hk_status = QLabel("")
         layout.addWidget(self.lbl_wizard_hk_status)
 
-        # Protected / Exempted default keys banner
-        exempt_box = QFrame()
-        exempt_box.setStyleSheet("background-color: #1E293B; border-radius: 8px; padding: 10px;")
-        eb_layout = QVBoxLayout(exempt_box)
-        eb_layout.setSpacing(4)
-        lbl_e_title = QLabel("🛡️ Protected Default Recovery Shortcuts (Exempted from Reassignment):")
-        lbl_e_title.setStyleSheet("font-size: 12px; font-weight: bold; color: #38BDF8;")
-        lbl_e1 = QLabel("• Alt + Shift + Z : Reserved for 'Paste Last Dictation' recovery")
-        lbl_e1.setStyleSheet("font-size: 11px; color: #CBD5E1;")
-        lbl_e2 = QLabel("• Alt + Shift + X : Reserved for 'Copy Last Dictation' recovery")
-        lbl_e2.setStyleSheet("font-size: 11px; color: #CBD5E1;")
-        lbl_e3 = QLabel("• Ctrl + Alt + T  : Reserved for Selected-Text Transforms")
-        lbl_e3.setStyleSheet("font-size: 11px; color: #CBD5E1;")
-        lbl_e_note = QLabel("FlowPilot guarantees these recovery shortcuts remain reserved so you can always recover text if an app drops a paste.")
-        lbl_e_note.setStyleSheet("font-size: 11px; color: #94A3B8; font-style: italic;")
-        eb_layout.addWidget(lbl_e_title)
-        eb_layout.addWidget(lbl_e1)
-        eb_layout.addWidget(lbl_e2)
-        eb_layout.addWidget(lbl_e3)
-        eb_layout.addWidget(lbl_e_note)
-        layout.addWidget(exempt_box)
-
         layout.addStretch()
         return card
+
+    @staticmethod
+    def _build_recovery_box() -> QWidget:
+        box, box_layout = surface("heroSurface")
+        box_layout.setSpacing(6)
+        box_layout.addWidget(QLabel("If text does not land where you want it"))
+        box_layout.addWidget(label("Ctrl+Alt+V or Alt+Shift+Z pastes your last dictation again."))
+        box_layout.addWidget(label("Alt+Shift+X copies it to the clipboard."))
+        return box
 
     def _test_wizard_hotkey(self):
         hk = self.combo_hotkey.currentText().strip()
@@ -676,73 +653,36 @@ class SetupWizardDialog(QDialog):
         avail, msg = Win32HotkeyService.test_hotkey_availability(hk, currently_active_hotkey=cur_hk)
         if avail:
             self.lbl_wizard_hk_status.setStyleSheet("color: #10B981; font-weight: bold; font-size: 12px;")
-            self.lbl_wizard_hk_status.setText(f"✓ [AVAILABLE] {msg}")
+            self.lbl_wizard_hk_status.setText(f"✓ {msg}")
         else:
             self.lbl_wizard_hk_status.setStyleSheet("color: #EF4444; font-weight: bold; font-size: 12px;")
-            self.lbl_wizard_hk_status.setText(f"✗ [CONFLICT] {msg}")
+            self.lbl_wizard_hk_status.setText(f"✗ {msg}")
 
     # --- Step 5: Practice & Recovery ---
     def _build_trial_step(self) -> QWidget:
-        card = QFrame()
-        card.setObjectName("Card")
-        layout = QVBoxLayout(card)
-        layout.setSpacing(14)
+        card, layout = surface()
 
-        h5 = QLabel("5. Dictation Practice & Instant Recovery")
-        h5.setStyleSheet("font-size: 15px; font-weight: bold; color: #F8FAFC;")
-        layout.addWidget(h5)
-
-        desc = QLabel("FlowPilot attempts to paste into the focused editor. Elevated apps and some protected fields may refuse automated input; Copy Last lets you recover the text.")
-        desc.setWordWrap(True)
-        desc.setStyleSheet("font-size: 12px; color: #94A3B8;")
-        layout.addWidget(desc)
-
-        # Recovery shortcuts card
-        rec_box = QFrame()
-        rec_box.setStyleSheet("background-color: #1E293B; border-radius: 8px; padding: 12px;")
-        rb_layout = QVBoxLayout(rec_box)
-        rb_layout.setSpacing(6)
-
-        lbl_r1 = QLabel("⚡ Dedicated Paste Recovery Shortcuts:")
-        lbl_r1.setStyleSheet("font-size: 13px; font-weight: bold; color: #38BDF8;")
-        lbl_r2 = QLabel("• Paste Last Dictation: Shift + Alt + Z (or Alt + Shift + Z)")
-        lbl_r2.setStyleSheet("font-size: 12px; color: #F1F5F9;")
-        lbl_r3 = QLabel("• Copy Last Dictation:  Shift + Alt + X (or Alt + Shift + X)")
-        lbl_r3.setStyleSheet("font-size: 12px; color: #F1F5F9;")
-        rb_layout.addWidget(lbl_r1)
-        rb_layout.addWidget(lbl_r2)
-        rb_layout.addWidget(lbl_r3)
-        layout.addWidget(rec_box)
-
-        layout.addWidget(QLabel("Practice Text Area (Speak or Paste here):"))
+        layout.addWidget(label("5. Try it", "section"))
+        self.lbl_practice = label("")
+        layout.addWidget(self.lbl_practice)
         self.trial_text = QTextEdit()
-        self.trial_text.setPlaceholderText("Your transcribed or recovered text will appear here...")
-        self.trial_text.setFixedHeight(80)
+        self.trial_text.setPlaceholderText("Your words appear here.")
+        self.trial_text.setFixedHeight(110)
         layout.addWidget(self.trial_text)
 
-        test_btn_box = QHBoxLayout()
-        self.btn_test_recovery = QPushButton("📋 Test Paste Recovery (Insert Demo Text)")
-        self.btn_test_recovery.setObjectName("BtnSecondary")
-        self.btn_test_recovery.clicked.connect(self._test_recovery_action)
-        test_btn_box.addWidget(self.btn_test_recovery)
-        layout.addLayout(test_btn_box)
-
+        layout.addWidget(self._build_recovery_box())
+        layout.addWidget(label("Apps running as administrator can refuse text from other programs. The shortcuts above recover it."))
         layout.addStretch()
         return card
 
-    def _test_recovery_action(self):
-        demo = "FlowPilot offline dictation verified. Ready for work!"
-        self.trial_text.setText(demo)
-        # Store in TextInjector recovery buffer for demonstration
-        from engine.text_injector import TextInjector
-        TextInjector.last_injected_text = demo
-        QMessageBox.information(
-            self,
-            "Recovery Buffer Ready",
-            "Demo text has been staged in the FlowPilot Recovery Buffer!\n\n"
-            "Pressing Shift+Alt+Z in any window will paste this text.\n"
-            "Pressing Shift+Alt+X will copy it to your clipboard."
-        )
+    def _refresh_practice_text(self):
+        """Practice uses the shortcut that is active now; the one chosen here starts after setup."""
+        active = shortcut_text(self.config.get("hotkey"))
+        hold = self.config.get("hotkey_mode", "toggle") == "push_to_talk"
+        how = f"hold {active}, say a sentence and let go" if hold else f"press {active}, say a sentence and press it again"
+        chosen = shortcut_text(self.combo_hotkey.currentText())
+        later = f" Your new shortcut, {chosen}, starts when you finish setup." if chosen.lower() != active.lower() else ""
+        self.lbl_practice.setText(f"Click in the box, {how}.{later}")
 
     # --- Navigation Logic ---
     def _on_next(self):
@@ -752,22 +692,24 @@ class SetupWizardDialog(QDialog):
             self.stack.setCurrentIndex(1)
             self.lbl_step_indicator.setText("Step 2 of 5")
             self.btn_back.setEnabled(True)
-            self.btn_next.setText("Next: Select Language →")
+            self.btn_next.setText("Next: Language →")
         elif curr == 1:
             self.stack.setCurrentIndex(2)
             self.lbl_step_indicator.setText("Step 3 of 5")
             self.btn_back.setEnabled(True)
-            self.btn_next.setText("Next: Choose Hotkey →")
+            self.btn_next.setText("Next: Shortcut →")
         elif curr == 2:
             self.stack.setCurrentIndex(3)
             self.lbl_step_indicator.setText("Step 4 of 5")
             self.btn_back.setEnabled(True)
-            self.btn_next.setText("Next: Practice Dictation →")
+            self.btn_next.setText("Next: Practice →")
         elif curr == 3:
+            self._refresh_practice_text()
             self.stack.setCurrentIndex(4)
+            self.trial_text.setFocus()
             self.lbl_step_indicator.setText("Step 5 of 5")
             self.btn_back.setEnabled(True)
-            self.btn_next.setText("Finish & Launch FlowPilot ✓")
+            self.btn_next.setText("Finish setup ✓")
         elif curr == 4:
             self._finish_setup()
 
@@ -777,19 +719,19 @@ class SetupWizardDialog(QDialog):
             self.stack.setCurrentIndex(0)
             self.lbl_step_indicator.setText("Step 1 of 5")
             self.btn_back.setEnabled(False)
-            self.btn_next.setText("Next: Verify Model →")
+            self.btn_next.setText("Next: Speech model →")
         elif curr == 2:
             self.stack.setCurrentIndex(1)
             self.lbl_step_indicator.setText("Step 2 of 5")
-            self.btn_next.setText("Next: Select Language →")
+            self.btn_next.setText("Next: Language →")
         elif curr == 3:
             self.stack.setCurrentIndex(2)
             self.lbl_step_indicator.setText("Step 3 of 5")
-            self.btn_next.setText("Next: Choose Hotkey →")
+            self.btn_next.setText("Next: Shortcut →")
         elif curr == 4:
             self.stack.setCurrentIndex(3)
             self.lbl_step_indicator.setText("Step 4 of 5")
-            self.btn_next.setText("Next: Practice Dictation →")
+            self.btn_next.setText("Next: Practice →")
 
     def _finish_setup(self):
         self._stop_mic_test()
@@ -837,6 +779,10 @@ class SetupWizardDialog(QDialog):
         elif selected_lang == "pl" and has_small and self.config.get("local_model_size", "base") == "base":
             self.config["local_model_size"] = "small"
 
+        if (selected_lang == "en" and self.config.get("local_model_size", "base") == "base"
+                and STTEngine.is_model_available(PARAKEET_MODEL_ID)):
+            self.config["local_model_size"] = PARAKEET_MODEL_ID
+
         self.config["translate_to_english"] = translate_enabled
 
         # Save chosen hotkey and trigger mode
@@ -847,12 +793,13 @@ class SetupWizardDialog(QDialog):
 
         save_config(self.config)
 
+        self._setup_finished = True  # a running download goes on and reports back when it ends
         self.setup_completed.emit(self.config)
         self.accept()
 
     def closeEvent(self, event):
         self._stop_mic_test()
-        worker = getattr(self, "_download_worker", None)
-        if worker is not None and worker.isRunning():
-            worker.cancel()
+        for worker in (getattr(self, "_download_worker", None), self._english_worker):
+            if worker is not None and worker.isRunning():
+                worker.cancel()
         super().closeEvent(event)

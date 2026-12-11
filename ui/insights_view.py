@@ -83,7 +83,7 @@ class InsightsView(QWidget):
         # Freedom Banner (Counter to Wispr Flow's 0-words limit)
         banner = QFrame()
         banner.setStyleSheet("""
-            QFrame {
+            .QFrame {
                 background-color: #1E293B;
                 border: 1px solid #0284C7;
                 border-radius: 8px;
@@ -136,7 +136,7 @@ class InsightsView(QWidget):
     def _make_metric_card(self, title: str, default_val: str, caption: str, accent_color: str):
         card = QFrame()
         card.setStyleSheet(f"""
-            QFrame {{
+            .QFrame {{
                 background-color: #1E293B;
                 border: 1px solid #334155;
                 border-radius: 8px;

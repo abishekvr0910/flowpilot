@@ -30,13 +30,13 @@ class HistoryItemWidget(QFrame):
 
     def _init_ui(self):
         self.setStyleSheet("""
-            QFrame {
+            HistoryItemWidget {
                 background-color: #0F172A;
                 border: 1px solid #1E293B;
                 border-radius: 8px;
                 padding: 10px;
             }
-            QFrame:hover {
+            HistoryItemWidget:hover {
                 border: 1px solid #334155;
                 background-color: #131E33;
             }

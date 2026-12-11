@@ -88,7 +88,7 @@ class TransformsView(QWidget):
         for i, p in enumerate(presets):
             row = i // 3
             col = i % 3
-            btn = QPushButton(f"{p['icon']}  {p['name']}")
+            btn = QPushButton(f"{p['icon']}  {p['name']}".replace("&", "&&"))
             btn.setStyleSheet("""
                 QPushButton {
                     background-color: #1E293B;

@@ -243,7 +243,7 @@ class ScratchpadView(QWidget):
         self.edit_panel = QFrame()
         self.edit_panel.setVisible(False)
         self.edit_panel.setStyleSheet("""
-            QFrame {
+            .QFrame {
                 background-color: #1E1B4B;
                 border: 1px solid #4338CA;
                 border-radius: 8px;
@@ -346,7 +346,7 @@ class ScratchpadView(QWidget):
 
         # Text Drafting Canvas
         self.editor = QTextEdit(self)
-        self.editor.setPlaceholderText("Start typing, click 'Dictate into Pad' (or F9), or use 'Voice Edit' to transform text...")
+        self.editor.setPlaceholderText("Start typing, click 'Dictate into Pad' or press your dictation shortcut, or use 'Voice Edit' to transform text...")
         self.editor.setStyleSheet("""
             QTextEdit {
                 background-color: #0F172A;

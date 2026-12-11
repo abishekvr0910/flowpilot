@@ -1,6 +1,9 @@
 """Feature 19: Native workspace themes and safe page scrolling."""
 
 import logging
+import re
+import sys
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QObject, QEvent, QPointF
 from PySide6.QtGui import QWheelEvent
@@ -42,8 +45,18 @@ QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QTableWidget {
     background: #111b16; color: #edf3ee; border: 1px solid #405449;
     border-radius: 7px; padding: 8px; selection-background-color: #405f4c; selection-color: #ffffff;
 }
+QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: center right; width: 30px; border: none; background: transparent; }
+QComboBox::down-arrow { image: url("@CHEVRON@"); width: 12px; height: 12px; }
 QComboBox QAbstractItemView { background: #19241f; color: #edf3ee; selection-background-color: #405f4c; }
+QProgressBar { background: #24332b; border: 1px solid #405449; border-radius: 6px; }
+QProgressBar::chunk { background: #8cae98; border-radius: 5px; }
 QCheckBox, QRadioButton { color: #edf3ee; spacing: 9px; padding: 3px; }
+QCheckBox::indicator, QRadioButton::indicator { width: 14px; height: 14px; border: 1px solid #84958b; background: #111b16; }
+QCheckBox::indicator { border-radius: 4px; }
+QRadioButton::indicator { border-radius: 8px; }
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: #b8eac6; }
+QCheckBox::indicator:checked { background: #c4efd0; border-color: #c4efd0; image: url("@CHECK@"); }
+QRadioButton::indicator:checked { background: #111b16; border: 5px solid #c4efd0; width: 6px; height: 6px; }
 QTabWidget::pane { border: none; background: #101715; }
 QTabBar::tab { color: #a5b5ac; background: #141e19; padding: 10px 14px; border-bottom: 2px solid transparent; }
 QTabBar::tab:selected { color: #c4efd0; border-bottom-color: #c4efd0; }
@@ -51,7 +64,9 @@ QTabBar::tab:hover { background: #24332b; }
 QScrollArea { background: transparent; border: none; }
 QScrollBar:vertical { background: #141e19; width: 10px; margin: 0; }
 QScrollBar::handle:vertical { background: #52695b; min-height: 28px; border-radius: 5px; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QTableCornerButton::section { background: #24332b; border: none; }
 QHeaderView::section { background: #24332b; color: #a5b5ac; border: none; padding: 8px; }
 QToolTip { background: #edf3ee; color: #101715; border: 1px solid #405449; padding: 6px; }
 """
@@ -69,13 +84,51 @@ _SAND_COLORS = {
 }
 
 
+_ASSETS = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)) / "assets" / "ui"
+_DARK_STYLE = (_DARK_STYLE.replace("@CHEVRON@", (_ASSETS / "chevron-down.png").as_posix())
+               .replace("@CHECK@", (_ASSETS / "check.png").as_posix()))
+
+
 def _replace_colors(css, colors):
-    import re
     return re.sub(
         r"#[0-9a-fA-F]{6}\b",
         lambda match: colors.get(match.group(0).lower(), match.group(0)),
         css,
     )
+
+
+def _luminance(color):
+    channels = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast(first, second):
+    """WCAG contrast ratio of two #rrggbb colors."""
+    light, dark = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+_INK, _PAPER = "#252923", "#ffffff"
+_BACKGROUND_RE = re.compile(r"background(?:-color)?\s*:[^;}]*?(#[0-9a-fA-F]{6})")
+_TEXT_RE = re.compile(r"(?<![-\w])(color\s*:\s*)(#ffffff|white)\b", re.IGNORECASE)
+
+
+def _readable_text(css):
+    """On a light theme white text turns dark, unless its own background needs white."""
+    def block(match):
+        rule = match.group(0)
+        background = _BACKGROUND_RE.search(rule)
+        keep_white = background and contrast(_PAPER, background.group(1)) > contrast(_INK, background.group(1))
+        text = _PAPER if keep_white else _INK
+        has_text = re.search(r"(?<![-\w])color\s*:", rule)
+        if keep_white and not has_text and "{" not in rule:
+            return rule.rstrip().rstrip(";") + f"; color: {text};"  # an inline colored button
+        return _TEXT_RE.sub(rf"\g<1>{text}", rule)
+
+    if "{" not in css:
+        return block(re.match(r"(?s).*", css))
+    return re.sub(r"[^{}]*\{[^{}]*\}", block, css)
 
 
 def workspace_style(theme="sand"):
@@ -86,6 +139,12 @@ def workspace_style(theme="sand"):
 
 
 WORKSPACE_STYLE = workspace_style()
+
+
+def shortcut_text(hotkey, default="Ctrl+Shift+Space"):
+    """A stored shortcut ("<ctrl>+<shift>+<space>") as people write it ("Ctrl+Shift+Space")."""
+    keys = str(hotkey or default).replace("<", "").replace(">", "").split("+")
+    return "+".join(key.strip()[:1].upper() + key.strip()[1:] for key in keys if key.strip())
 
 
 def label(text, role="muted", parent=None):
@@ -118,6 +177,8 @@ def harmonize_legacy_styles(root, theme="sand", *, include_root=True):
         "#64748b": "#a5b5ac", "#cbd5e1": "#edf3ee", "#e2e8f0": "#edf3ee",
         "#f8fafc": "#edf3ee", "#38bdf8": "#c4efd0", "#0284c7": "#405f4c",
         "#0369a1": "#405f4c", "#243247": "#24332b", "#131e33": "#141e19",
+        "#172554": "#203129", "#1e40af": "#3c5446", "#1e1b4b": "#203129",
+        "#4338ca": "#3c5446", "#a5b4fc": "#a5b5ac",
     }
     colors = {key: (_SAND_COLORS.get(value, value) if theme != "obsidian" else value)
               for key, value in legacy_to_dark.items()}
@@ -132,9 +193,7 @@ def harmonize_legacy_styles(root, theme="sand", *, include_root=True):
         if original:
             recolored = _replace_colors(original, colors)
             if theme != "obsidian":
-                import re
-                recolored = re.sub(r"(?<![-\w])(color\s*:\s*)#ffffff\b",
-                                   r"\1#252923", recolored, flags=re.IGNORECASE)
+                recolored = _readable_text(recolored)
             if recolored != widget.styleSheet():
                 widget.setStyleSheet(recolored)
 

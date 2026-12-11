@@ -57,6 +57,23 @@ def find_model() -> Optional[Path]:
     return None
 
 
+def gpu_available() -> bool:
+    """True when transcribe.cpp can use a graphics chip (Vulkan), integrated ones included.
+
+    Without one Parakeet still works but is slow: measured 2026-12-11 on an i5-12500H,
+    text came 1.3 s after stop with 2 cores busy, against 0.6 s on its Intel UHD graphics
+    and 0.2 s on an RTX 3050.
+    """
+    if not runtime_available():
+        return False
+    try:
+        import transcribe_cpp
+        return bool(transcribe_cpp.backend_available("vulkan"))
+    except Exception as exc:
+        logger.info("Vulkan check failed: %s", exc)
+        return False
+
+
 def _point_frozen_build_at_native_library() -> None:
     """A packaged app has no package metadata to discover the native library through."""
     if not hasattr(sys, "_MEIPASS") or os.environ.get("TRANSCRIBE_LIBRARY"):

@@ -106,6 +106,7 @@ TESTS = [
     ("Cross-App Harness Safety: No Keys Into Other Apps", "tests/test_cross_app_harness.py"),
     ("Parakeet English: Model, Streaming Feed & Whisper Fallback", "tests/test_parakeet_engine.py"),
     ("Parakeet Dictation: Streamed Text, Cancel & Quiet-Stop Tail", "tests/test_parakeet_dictation.py"),
+    ("First Impression: Readable Screens, Microphone Test & English Model Offer", "tests/test_ui_polish.py"),
 ]
 
 

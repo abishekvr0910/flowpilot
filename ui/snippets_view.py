@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QHeaderView, QFrame, QFileDialog, QMessageBox
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
 
 from engine.personalization import PersonalizationEngine
 
@@ -42,7 +41,7 @@ class SnippetsView(QWidget):
         # Add Snippet Card
         card_add = QFrame()
         card_add.setStyleSheet("""
-            QFrame {
+            .QFrame {
                 background-color: #0F172A;
                 border: 1px solid #1E293B;
                 border-radius: 10px;
@@ -184,9 +183,7 @@ class SnippetsView(QWidget):
 
         for row, (trig, exp) in enumerate(filtered):
             item_trig = QTableWidgetItem(trig)
-            item_trig.setForeground(QColor("#38BDF8"))
             item_exp = QTableWidgetItem(exp)
-            item_exp.setForeground(QColor("#E2E8F0"))
 
             btn_del = QPushButton("Delete")
             btn_del.setStyleSheet("background-color: #7F1D1D; color: #FCA5A5; border: none; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;")

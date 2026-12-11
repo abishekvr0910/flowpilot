@@ -192,7 +192,7 @@ class TrayManager(QObject):
         act_more_lang = self.lang_menu.addAction("More Languages... (Settings)")
         act_more_lang.triggered.connect(self.settings_requested.emit)
 
-        self.action_settings = self.menu.addAction("Settings & History...")
+        self.action_settings = self.menu.addAction("Settings && History...")
         self.action_settings.triggered.connect(self.settings_requested.emit)
 
         self.menu.addSeparator()
@@ -278,7 +278,7 @@ class TrayManager(QObject):
         if st in ("listening", "recording"):
             self.tray_icon.setIcon(self.icon_recording)
             self.tray_icon.setToolTip("FlowPilot: Listening... (Recording Voice)")
-            self.action_toggle.setText(f"Stop & Paste ({hk})")
+            self.action_toggle.setText(f"Stop && Paste ({hk})")
         elif st in ("starting", "starting_recording"):
             self.tray_icon.setIcon(self.icon_processing)
             self.tray_icon.setToolTip("FlowPilot: Starting microphone...")

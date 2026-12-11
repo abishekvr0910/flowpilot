@@ -9,7 +9,7 @@ from engine.companion_assets import CompanionAssetManager
 from engine.language_registry import LanguageRegistry
 from engine.text_injector import TextInjector
 from ui.companion_preview import CompanionPreviewWidget
-from ui.workspace_style import label, surface
+from ui.workspace_style import label, shortcut_text, surface
 
 log = logging.getLogger("FlowPilot.WorkspaceHome")
 
@@ -26,11 +26,10 @@ class WorkspaceHome(QScrollArea):
         content.setObjectName("WorkspacePage")
         self.setWidget(content)
         self.main_layout = QVBoxLayout(content)
-        self.main_layout.setContentsMargins(0, 0, 0, 0)
-        self.main_layout.setSpacing(0)
+        self.main_layout.setContentsMargins(28, 24, 28, 24)
+        self.main_layout.setSpacing(16)
 
         test_layout = self.main_layout
-        test_layout.setContentsMargins(0, 0, 0, 0)
 
         # Top Heading
         heading = QHBoxLayout()
@@ -141,7 +140,7 @@ class WorkspaceHome(QScrollArea):
 
     def refresh(self):
         config = self.dashboard.config
-        hotkey = str(config.get("hotkey", "Ctrl+Shift+Space")).replace("<", "").replace(">", "")
+        hotkey = shortcut_text(config.get("hotkey"))
         self.shortcut_label.setText(hotkey)
         self.btn_dictate.setText(f"Start dictation  ·  {hotkey}")
         self.mode_label.setText("Hold to speak · release to finish" if config.get("hotkey_mode") == "push_to_talk" else "Press to start · press again to finish")
