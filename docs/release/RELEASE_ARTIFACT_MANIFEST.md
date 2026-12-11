@@ -2,9 +2,26 @@
 
 Publication status checked 2026-11-14. The latest published application release is [v3.1.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.1.3). Its installer SHA-256 is `8930e37fdcf55854aaf22fa9885f43779219ddb379bbb7798e7a498125c3632e`; its ZIP SHA-256 is `4a17a2cec7494c1ac2d1aade42f4580666f89c12dcbf1f95abf40950ab8180c3`. Both are unsigned according to their release notes.
 
-The 3.2.x entries below are local build records, not published GitHub releases. The `v3.2.3` record reflects the local rebuild from `1bd9337`, which passed the interactive Windows desktop gate but is not yet code signed or published; earlier 3.2.0–3.2.2 entries are prior local build records whose binary bytes were not revalidated. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
+The 3.2.x entries below are local build records, not published GitHub releases. The newest `v3.2.3` record reflects the local rebuild from `672266b`, which passed the interactive Windows desktop gate but is not yet code signed or published; earlier 3.2.0–3.2.2 entries are prior local build records whose binary bytes were not revalidated. Do not attribute later source changes to earlier binary bytes. See [current status](../STATUS.md).
 
-## Local build record: v3.2.3, Windows x64 (unpublished candidate — 2026-12-10 rebuild at `af0c040`)
+## Local build record: v3.2.3, Windows x64 (unpublished candidate — 2026-12-11 rebuild at `672266b`)
+
+| Item | Value |
+| --- | --- |
+| Target platform | Windows 10/11 x64 |
+| Source | `feat/v323-runtime-fixes-and-release` at `672266b`: console and mintty delivery fixes, GPU accuracy mode, local-model meeting summaries, cross-app harness safety |
+| Portable ZIP | `FlowPilot-v3.2.3-windows-x64.zip` (`287,549,680` bytes, `554` members, `94` notice files, CRC passed) |
+| Portable ZIP SHA-256 | `9069C431E4FC133706ED402273EDE3467C4D5F71AC5CFFC49763B582BDC34225` |
+| Installer EXE | `FlowPilot-Setup-v3.2.3.exe` (`231,932,866` bytes) |
+| Installer SHA-256 | `17ACAD144A26E0BFAF2B0FA1F0CAFBA42BBE8042FD5DDE615E79C4D1D5BEA190` |
+| Packaged EXE | `dist/FlowPilot/FlowPilot.exe` (`16,710,954` bytes, `FileVersion` `3.2.3.0`) |
+| Packaged EXE SHA-256 | `0C5522FD760D010AF069BB7F2B1CBFA62BDFED23FFEA3C5DCF1222DF7C822285` |
+| Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`). See [code signing](CODE_SIGNING.md). |
+| GPU runtime | Not bundled. On the build laptop the frozen app loads it from `.flowpilot\cuda-runtime` in the user folder; the self-test ran base on CUDA (0.91 s). |
+| Observed verification | Frozen `FlowPilot.exe --self-test` passed. Interactive `--require-all` desktop gate on the first run: **`86 total, 86 passed, 0 skipped, 0 failed`** (`288.89s`). |
+| Still open | Manual 7-app check ([ledger](../testing/SEVEN_APP_CHECK_v3.2.3.md)), paired Wispr Flow run, code signing, PR approval. |
+
+## Local build record: v3.2.3, Windows x64 (superseded 2026-12-10 rebuild at `af0c040`)
 
 | Item | Value |
 | --- | --- |

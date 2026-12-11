@@ -1,5 +1,28 @@
 # FlowPilot project status
 
+## Delta Update (Verified 2026-12-11, accuracy mode and local summaries)
+
+- **GPU accuracy mode (opt-in):** `large-v3-turbo` on an NVIDIA GPU. Real-voice corpus,
+  RTX 3050 4 GB, `int8_float16` (`benchmarks/compare_stt_models.py`):
+
+  | Model, device | EN WER | HI WER | p50 per utterance |
+  | --- | --- | --- | --- |
+  | base, CPU int8 (default) | 13.6% | 108% | 1,097 ms |
+  | small, CPU int8 | 11.0% | 81% | 3,162 ms |
+  | large-v3-turbo, CPU int8 | 8.0% | 40% | 12,394 ms |
+  | large-v3-turbo, GPU int8_float16 | 8.0% | 44% | 443 ms |
+
+  Without a usable GPU, turbo falls back to base, because on the CPU it is too slow for
+  dictation. Malayalam is 100% WER for every Whisper size. Explicit `"device": "cuda"` used to
+  skip loading the CUDA runtime, so every decode fell back to the CPU; that is fixed.
+- **Meeting summaries by a local model (opt-in):** loopback Ollama, LM Studio or llama.cpp.
+  Statements the transcript does not support are dropped, and any failure keeps the built-in
+  summary. Live check with qwen3.5 2B on the GPU passed 8/8 criteria in 2.8 s; a two-part
+  meeting passed 3/3 runs at about 8 s.
+- **Cross-app harness:** it now never presses keys into another app. A trial where someone else's
+  window takes the foreground is reported as "desktop in use" and not scored.
+- **Slack and Notion:** verified by hand by the owner (ledger updated).
+
 ## Delta Update (Verified 2026-12-10, rebuild and install)
 
 - **Rebuilt from `af0c040`:** `FlowPilot.exe` `CA5B4FD6…`, ZIP `7F3DFB0C…`, Setup `9483454C…`
