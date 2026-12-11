@@ -1465,7 +1465,8 @@ def _launch_isolated_flowpilot(
     cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
     env = os.environ.copy()
-    env["FLOWPILOT_MODEL_DIR"] = STTEngine.resolve_model_path(model)
+    # Parakeet finds its own model; Whisper base still serves other languages and fallbacks.
+    env["FLOWPILOT_MODEL_DIR"] = STTEngine.resolve_model_path("base" if model == "parakeet-en" else model)
     env["FLOWPILOT_CONFIG_DIR"] = str(temp_dir)
     env["FLOWPILOT_CONFIG_FILE"] = str(cfg_path)
     env["FLOWPILOT_MUTEX_NAME"] = f"Global\\FlowPilotPairedBench_{os.getpid()}"
@@ -1528,9 +1529,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="Do not pause for ENTER between tool blocks.")
     parser.add_argument("--launch-flowpilot", choices=("none", "auto", "exe", "source"), default="none",
                         help="Launch an isolated FlowPilot instance pinned to the capture device for the run.")
-    parser.add_argument("--flowpilot-model", choices=("base", "small", "large-v3-turbo"), default="base",
-                        help="Installed Whisper model for the isolated FlowPilot instance "
-                             "(large-v3-turbo is accuracy mode and needs an NVIDIA GPU).")
+    parser.add_argument("--flowpilot-model", choices=("base", "small", "large-v3-turbo", "parakeet-en"), default="base",
+                        help="Installed speech model for the isolated FlowPilot instance "
+                             "(large-v3-turbo is accuracy mode and needs an NVIDIA GPU; parakeet-en is "
+                             "Parakeet English on transcribe.cpp).")
     parser.add_argument("--flowpilot-beam-size", type=int, choices=(1, 5), default=1,
                         help="Whisper search width for the isolated FlowPilot instance.")
     parser.add_argument("--measure-correction-time", action="store_true",
@@ -1669,8 +1671,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             trials.append(row)
             print(
-                f"{row['delivery_status']} | settled={row['stop_to_settled_visible_ms']}ms "
-                f"| WER={row['written_wer']} | facts={row['facts_preserved']}"
+                f"{row.get('delivery_status')} | settled={row.get('stop_to_settled_visible_ms')}ms "
+                f"| WER={row.get('written_wer')} | facts={row.get('facts_preserved')}"
+                + (f" | {row['missing_data_reason']}" if row.get("missing_data_reason") else "")
             )
             if args.inter_trial_gap_sec > 0:
                 time.sleep(args.inter_trial_gap_sec)

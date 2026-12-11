@@ -14,7 +14,7 @@ param(
     [string]$Tag = "v323_vs_wispr_en10",
     [string]$WisprHotkey = "ctrl+win",
     [string]$WisprMode = "hold",
-    [ValidateSet("base", "small", "large-v3-turbo")]
+    [ValidateSet("base", "small", "large-v3-turbo", "parakeet-en")]
     [string]$FlowPilotModel = "base"
 )
 
@@ -96,7 +96,7 @@ try {
                 --languages en --limit $Limit --schedule abba --no-block-prompts --export-blind `
                 --pre-play-delay-ms 350 --post-play-delay-ms 350 --timeout-sec 15 --settle-ms 400 --inter-trial-gap-sec 2.0 `
                 --flowpilot-model $FlowPilotModel `
-                --note "flowpilot=v3.2.3 packaged exe Whisper $FlowPilotModel en (pinned CABLE Output)" `
+                --note "flowpilot=v3.2.3 packaged exe model $FlowPilotModel en (pinned CABLE Output)" `
                 --note "wispr_flow=cloud connected en" `
                 --tag $Tag
         } else {
@@ -114,7 +114,7 @@ try {
                 --languages en --limit $Limit --schedule sequential --no-block-prompts `
                 --pre-play-delay-ms 350 --post-play-delay-ms 350 --timeout-sec 15 --settle-ms 400 --inter-trial-gap-sec 2.0 `
                 --flowpilot-model $FlowPilotModel `
-                --note "flowpilot=v3.2.3 packaged exe Whisper $FlowPilotModel en (pinned CABLE Output)" `
+                --note "flowpilot=v3.2.3 packaged exe model $FlowPilotModel en (pinned CABLE Output)" `
                 --tag $fpTag
         }
         if ($LASTEXITCODE -ne 0) {

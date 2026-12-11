@@ -117,11 +117,41 @@ def cleanup_test_fixture(fixture: Optional[Path], hwnd: int = 0, process: Option
                                 process.terminate()
             except Exception:
                 pass
+    _stop_windowless_launcher(process)
     if fixture is not None:
         try:
             fixture.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def _visible_window_pids() -> set:
+    pids = set()
+
+    def _collect(hwnd, _):
+        try:
+            if win32gui.IsWindowVisible(hwnd):
+                pids.add(win32process.GetWindowThreadProcessId(hwnd)[1])
+        except Exception:
+            pass
+        return True
+
+    win32gui.EnumWindows(_collect, None)
+    return pids
+
+
+def _stop_windowless_launcher(process: Optional[subprocess.Popen]) -> None:
+    """Modern Notepad opens the test file as a tab in an existing window and leaves the
+    process this harness started running with no window. Stop only that process."""
+    if process is None or process.poll() is not None:
+        return
+    if process.pid in _visible_window_pids():
+        return
+    try:
+        process.terminate()
+        process.wait(timeout=2)
+    except Exception:
+        pass
 
 
 class NotepadPasteResult(NamedTuple):
