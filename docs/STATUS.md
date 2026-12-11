@@ -1,5 +1,17 @@
 # FlowPilot project status
 
+## Delta Update (Verified 2026-12-11, after the 3.2.3 release)
+
+- **v3.2.3 is published** (PR #20 merged as `0310d9b`). Its installer and ZIP are the `d85d0be` build (Setup `E2D945CF…`).
+- **First-run review of that release** found problems a new user meets at once: the wizard's microphone
+  test failed on 48 kHz-only microphones, two wizard boxes were empty, the Insights cards were
+  unreadable, and tables had near-white text on white. Fixed in source with rendering tests for both
+  themes (`tests/test_ui_polish.py`); the published download still has them.
+- **The English model is offered during setup** where a graphics chip makes it fast. A real 731 MB
+  download started in the wizard finished after setup closed and switched the model on by itself.
+- **The CI failure on `6b26a32` was a real bug:** an edited transform script kept running its old version
+  when two saves shared a timestamp. It is reloaded by content now.
+
 ## Delta Update (Verified 2026-12-11, Parakeet English and Handy equivalence)
 
 - **New English model `parakeet-en`** (`8e3528d`): the Parakeet Unified EN 0.6B file Handy uses,
@@ -193,7 +205,7 @@ Full report: [2026-12-10 red/blue audit](reviews/2026-12-10-red-blue-audit.md).
 - **Git & worktrees:** Local branch `feat/v323-runtime-fixes-and-release` (`3.2.3`) sits at `a19280f` (2026-11-28, 1 commit ahead of PR #20 `2f5872a` over `master` `4785a88`), plus uncommitted release-readiness upgrades: paired head-to-head benchmark (`benchmarks/run_paired_head_to_head.py`, `benchmarks/delivery_observer.py`, `tests/test_paired_head_to_head.py`), merged packaging signing guards (`52fa53d` in `scripts/package_windows_release.py` and `scripts/package_installer.py`), resumable HTTP `Range` downloads (`engine/model_downloader.py`), delayed-render clipboard read-receipt restore with `_safe_clipboard_copy_is_default()` mock-seam guard (`engine/clipboard_snapshot.py`, `engine/text_injector.py`, `tests/test_clipboard_restore.py`), single-runner mutex guard in `scripts/run_final_desktop_gate_and_benchmark.ps1`, Settings/Web Companion/API alignment (`ui/settings_dialog.py`, `ui/index.html`, `ui/app.js`, `engine/server.py`), and Developer dictation intelligence (`pascal case`, `dash dash` flags, and active-window `snake_case`/`UPPER_SNAKE_CASE` symbol restoration in `engine/writing_intelligence.py`). Active worktrees live at `scratch/phase3-worktree` (`fix/packaging-signing-traps`, `52fa53d`) and `scratch/trilingual-150-worktree` (`feat/trilingual-150-suite`, `a6f5cb4`).
 - **Rebuilt v3.2.3 artifacts (2026-11-30, unsigned):** Rebuilt `dist/FlowPilot/FlowPilot.exe` (`E05B02C7…`, `15.87 MB`), `dist/FlowPilot-v3.2.3-windows-x64.zip` (`1D7E60AE…`, `550` members, `94` notices, CRC passed), and `dist/FlowPilot-Setup-v3.2.3.exe` (`2DA8A8C5…`, `220.90 MB`) from the updated `3.2.3` tree (prior builds archived in `scratch/archive_20261130_pre_clipboard_seam_fix/`, `scratch/archive_20261130_pre_upgrade/`, and `scratch/archive_1bd9337/`). See [artifact manifest](release/RELEASE_ARTIFACT_MANIFEST.md).
 - **Verification on rebuilt tree:** Live interactive `Default`-desktop gate PASSED on the `E05B02C7…` bundle: `tests/run_all_tests.py --require-all` -> **`79 total, 79 passed, 0 skipped, 0 failed`** (`222.03s`, `2026-12-01 00:08:15`, `scratch/v323_interactive_gate_latest.log`). Live VB-Cable + Notepad benchmark (`scratch/paired_benchmarks/v323_vs_wispr_en10.json`, `2026-12-01 00:12:54`): FlowPilot `3.2.3.0` (`offline_local` `base`) achieved **`10/10` (100%) verified first-attempt delivery**, **`10/10` facts preserved**, **`769.85 ms` p50 / `1133.20 ms` p95** visible latency, **`17.82%` mean written WER**, and `384.71 MB` peak RSS; Wispr Flow `1.6.1655.0`'s side (`6/10` delivered) captured ambient room Tamil speech instead of `CABLE Output`, invalidating the pairwise delta until re-run on `CABLE Output`. `scripts/check_repository_consistency.py` (`79` suites, `0` errors), `desktop_app.py --self-test` (`0.66s`), `tests/test_standalone_binary_smoke.py` (`104.12 MB` RSS), and `tests/test_release_integrity_fixes.py` passed. Earlier post-upgrade offline benchmark on the same writing/audio engine is recorded in [COMPETITIVE_BENCHMARK_v3.2.3-final.json](evaluation/COMPETITIVE_BENCHMARK_v3.2.3-final.json) (`11.92%` onset WER, `+14.06%` 48kHz penalty, `18.47%` Tamil CV WER / `3.97%` CER, `18.0%` Polish CV WER, `100.0%` context/self-correction pass rate / `0.0%` formatted WER, `736.98 ms` P50 / `750.99 ms` P95 post-stop).
-- **Distribution & next steps:** Per the 2026-11-21 distribution directive, **hold public distribution** until a clean paired Wispr Flow (`CABLE Output` verified) / optional Handy benchmark (`.\scripts\run_final_desktop_gate_and_benchmark.ps1 -SkipGate -Tag v323_vs_wispr_clean`), Slice 2 manual 7-app matrix, PR #20 commit/approval, and Authenticode code signing complete. Always run `.\.venv\Scripts\python.exe -X utf8 scripts/check_repository_consistency.py` after maintained doc edits.
+- **Distribution:** the 2026-11-21 hold ended when the owner published v3.2.3 on 2026-12-11. The notes below describe earlier builds.
 
 ---
 
@@ -207,7 +219,7 @@ their completion labels do not establish the state of newer source or binaries.
 | --- | --- |
 | Baseline `master` | `4785a8862eedd3b9ef67fe341baab30925c86b12` (PR #19 merged cleanup, version `3.2.2` before `3.2.3` bump) |
 | Post-merge `master` desktop gate | `73 total, 73 passed, 0 skipped, 0 failed` (`342.01s`, `--require-all`, `interactive_desktop: true`) on `4785a88` ([post-merge evidence](reviews/evidence/2026-11-14-postmerge-desktop-gate.json)) |
-| Latest published application download | [v3.1.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.1.3), published 2026-11-04, unsigned installer and ZIP |
+| Latest published application download | [v3.2.3](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.3), published 2026-12-11, unsigned installer and ZIP |
 | 3.2.0 / 3.2.1 / 3.2.2 / 3.2.3 artifacts | Local build records in the manifest; no corresponding published GitHub release found on the review date |
 | Active candidate branch | `feat/v323-runtime-fixes-and-release` (`3.2.3` source); unsigned Windows x64 pilot build rebuilt from `1bd9337` (PR #20 review fixes) on 2026-11-15, and the interactive `--require-all` gate passed on that commit with the rebuilt bundle (`74/74` — [evidence](reviews/evidence/2026-11-15-v323-1bd9337-desktop-gate.json)); hosted CI run `43720284097` succeeded on the same commit; requires the manual application matrix, PR approval, and signing before public release |
 | Handy reference | Source at `aca8985190c3ad7f361d8a80cb30f179513ed690` (v0.10.1); [comparison and sources](research/HANDY_SOURCE_REVIEW_2026-11-14.md) |
