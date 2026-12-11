@@ -73,8 +73,19 @@ jobs:
       - name: Package the portable ZIP
         run: python -X utf8 scripts/package_windows_release.py --bundle dist/FlowPilot --archive dist/FlowPilot-v${{ steps.version.outputs.value }}-windows-x64.zip
 
+      - name: Show what Windows PowerShell 5.1 reports for the built executable
+        shell: cmd
+        run: |
+          set "PSModulePath=%SystemRoot%\system32\WindowsPowerShell\v1.0\Modules"
+          powershell -NoProfile -Command "(Get-AuthenticodeSignature -LiteralPath 'dist\FlowPilot\FlowPilot.exe').Status"
+
       - name: Build the installer
-        run: python -X utf8 scripts/package_installer.py
+        # Windows PowerShell 5.1 (called by the packaging script) fails to load its security
+        # module when it inherits PowerShell 7's module path, so reset the path first.
+        shell: cmd
+        run: |
+          set "PSModulePath=%SystemRoot%\system32\WindowsPowerShell\v1.0\Modules"
+          python -X utf8 scripts/package_installer.py
 
       - name: Check both files exist and write SHA-256 checksums
         shell: pwsh
