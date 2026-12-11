@@ -95,7 +95,7 @@ jobs:
             $path = Join-Path dist $name
             if (-not (Test-Path $path)) { throw "Missing build output: $path" }
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLower()
-            "$hash  $name" | Set-Content -Encoding ascii "$path.sha256"
+            [System.IO.File]::WriteAllText((Join-Path (Get-Location) "$path.sha256"), "$hash  $name`n")
             Write-Host "$hash  $name"
           }
 
