@@ -20,14 +20,13 @@ These files improve the notice set but do not constitute a legal opinion or proo
 
 ## Bundled files that are not open source
 
-These are unmodified upstream binaries that arrive inside Python packages. FlowPilot does not build them. Paths are relative to `_internal/`. Checked against the 3.2.4 bundle on 2026-12-12.
+These are unmodified upstream binaries that arrive inside Python packages. FlowPilot does not build them. Paths are relative to `_internal/`. Checked against the build of 2026-12-12 (after 3.2.4).
 
 | File | What it is | Terms |
 | --- | --- | --- |
 | `ctranslate2/cudnn64_9.dll` | NVIDIA cuDNN 9.10.2, for optional NVIDIA GPU use | NVIDIA SDK license agreement: `licenses/native/nvidia-cudnn-9.10.2/` |
 | `ctranslate2/ctranslate2.dll` | CTranslate2 is MIT, but this binary has Intel oneMKL compiled in | Intel Simplified Software License: `licenses/native/intel-onemkl/` |
 | `ctranslate2/libiomp5md.dll` | Intel OpenMP runtime | Intel End User License Agreement for Developer Tools: `licenses/native/intel-openmp/` |
-| `_sounddevice_data/portaudio-binaries/*-asio.dll` (3 files) | PortAudio (MIT) built with Steinberg's ASIO API. FlowPilot does not load these files. | ASIO is by Steinberg Media Technologies GmbH, under its own terms: [Steinberg developers](https://www.steinberg.net/developers/) |
 | `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140*.dll`, also in `PySide6/`, `shiboken6/` and `numpy.libs/` | Microsoft Visual C++ runtime | Microsoft Distributable Code; conditions in `licenses/native/python-3.11/` (`crtlicense.txt`) |
 | `ucrtbase.dll`, `api-ms-win-*.dll` | Microsoft Universal C Runtime | Microsoft Distributable Code, as above |
 
@@ -37,21 +36,7 @@ The Intel texts come from the current Intel packages on PyPI, because the CTrans
 
 | Library | Where | License | Text |
 | --- | --- | --- | --- |
-| FFmpeg 8.1.2 | `av.libs/` (from PyAV 18.1.0) | LGPL-3.0-or-later as built, see the note below | `licenses/native/ffmpeg-8.1.2/` |
-| x264 | `av.libs/` | **GPL-2.0-or-later** | `licenses/native/x264/` |
-| x265 4.2 | `av.libs/` | **GPL-2.0-or-later** | `licenses/native/x265-4.2/` |
-| LAME 3.100 | `av.libs/` | LGPL-2.0-or-later | `licenses/native/lame-3.100/` |
-| opencore-amr 0.1.6 | `av.libs/` | Apache-2.0 | `licenses/native/opencore-amr-0.1.6/` |
-| Opus 1.6.1 | `av.libs/` | BSD-3-Clause | `licenses/native/opus-1.6.1/` |
-| dav1d 1.5.3 | `av.libs/` | BSD-2-Clause | `licenses/native/dav1d-1.5.3/` |
-| SVT-AV1 4.1.0 | `av.libs/` | BSD-3-Clause-Clear, AOM patent license | `licenses/native/svt-av1-4.1.0/` |
-| libvpx 1.16.0 | `av.libs/` | BSD-3-Clause | `licenses/native/libvpx-1.16.0/` |
-| libwebp 1.6.0 | `av.libs/` | BSD-3-Clause | `licenses/native/libwebp-1.6.0/` |
-| Intel VPL 2.16.0 | `av.libs/` | MIT | `licenses/native/libvpl-2.16.0/` |
-| GNU libiconv | `av.libs/` | LGPL-2.1-or-later | `licenses/native/libiconv/` |
-| zlib | `av.libs/`, Python | Zlib | `licenses/native/zlib/` |
-| GCC runtime (libgcc, libstdc++) | `av.libs/` | GPL-3.0-or-later with the GCC Runtime Library Exception | `licenses/native/gcc-runtime/` |
-| winpthreads | `av.libs/` | MIT and BSD-3-Clause-Clear | `licenses/native/winpthreads/` |
+| zlib | Python | Zlib | `licenses/native/zlib/` |
 | oneDNN | inside `ctranslate2/ctranslate2.dll` | Apache-2.0 | `licenses/native/onednn/` |
 | Python 3.11 | `python3*.dll`, `*.pyd` | PSF-2.0 | `licenses/native/python-3.11/` |
 | OpenSSL 3.5 | `libcrypto-3-x64.dll`, `libssl-3-x64.dll` | Apache-2.0 | `licenses/native/openssl-3.5/` |
@@ -62,7 +47,7 @@ The Intel texts come from the current Intel packages on PyPI, because the CTrans
 | libsndfile | `_soundfile_data/` | LGPL-2.1-or-later | `_internal/_soundfile_data/COPYING` |
 | OpenBLAS and LAPACK | `numpy.libs/` | BSD-3-Clause | in NumPy's notice, `licenses/python/` |
 
-**FFmpeg, x264 and x265.** These arrive with PyAV, which `faster-whisper` imports; FlowPilot hands it decoded audio and does not use the video encoders. FFmpeg's own build script classes x264 and x265 as GPL. The PyAV project's build [moves them to its LGPLv3 list](https://github.com/PyAV-Org/pyav-ffmpeg/blob/cf545d993/patches/ffmpeg.patch), so this FFmpeg reports "LGPL version 3 or later". The x264 and x265 files themselves remain under the GPL. Source code: [FFmpeg 8.1.2](https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz), [x264](https://code.videolan.org/videolan/x264), [x265](https://bitbucket.org/multicoreware/x265_git), [build scripts and patches](https://github.com/PyAV-Org/pyav-ffmpeg/tree/cf545d993). The component versions are those listed by the build scripts at that commit, the last one for FFmpeg 8.1.2.
+**Left out on purpose.** `faster-whisper` depends on PyAV, whose package carries FFmpeg with the GPL x264 and x265 encoders, and `sounddevice` carries PortAudio builds with Steinberg's ASIO SDK. The packaged app uses neither, so the build excludes both and `scripts/package_windows_release.py` refuses a bundle that contains them. FlowPilot 3.2.4 and earlier did ship these files. Running from source installs both packages from PyPI under their own terms.
 
 ## Graphical & Companion Assets Attribution
 

@@ -23,9 +23,6 @@ REQUIRED_NOTICES = (
     "licenses/companions/SondeR-Cat-LICENSE.txt",
     "licenses/companions/SondeR-Cat-NOTICE.txt",
     "licenses/python/MANIFEST.json",
-    "licenses/native/ffmpeg-8.1.2/COPYING.LGPLv3",
-    "licenses/native/x264/COPYING",
-    "licenses/native/x265-4.2/COPYING",
     "licenses/native/nvidia-cudnn-9.10.2/LICENSE.txt",
     "licenses/native/intel-onemkl/LICENSE.txt",
     "licenses/native/intel-openmp/LICENSE.txt",
@@ -41,6 +38,13 @@ def sha256_file(path: Path) -> str:
         for block in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest().upper()
+
+
+def unwanted_native_files(names: list) -> list:
+    """Bundle members from PyAV (FFmpeg, GPL x264/x265) or PortAudio's ASIO builds."""
+    return [name for name in names
+            if name.startswith(("FlowPilot/_internal/av/", "FlowPilot/_internal/av.libs/"))
+            or name.lower().endswith("-asio.dll")]
 
 
 def package(bundle: Path, archive: Path) -> dict:
@@ -68,6 +72,8 @@ def package(bundle: Path, archive: Path) -> dict:
         raise ValueError("Forbidden competitor, credential, or private path")
     if any(Path(name).name.lower() in UNUSED_QT for name in names):
         raise ValueError("Unused Qt module remains in the bundle")
+    if unwanted_native_files(names):
+        raise ValueError(f"FFmpeg or ASIO files are in the bundle: {unwanted_native_files(names)[:3]}")
     if not set(REQUIRED_NOTICES).issubset(names):
         raise ValueError("Required license notice is missing")
     if not all(path.is_file() for path, _ in entries):

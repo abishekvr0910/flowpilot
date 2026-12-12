@@ -298,13 +298,60 @@ def test_python_notice_manifest_matches_the_notice_files():
 
 def test_bundled_native_libraries_are_documented_with_a_licence_text():
     page = (PROJECT_ROOT / "THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
-    for name in ("cudnn64_9.dll", "libiomp5md.dll", "oneMKL", "vcruntime140.dll", "ucrtbase.dll", "-asio.dll",
-                 "FFmpeg", "x264", "x265"):
+    for name in ("cudnn64_9.dll", "libiomp5md.dll", "oneMKL", "vcruntime140.dll", "ucrtbase.dll"):
         assert name in page, name
     folders = [p.name for p in (PROJECT_ROOT / "licenses" / "native").iterdir()]
     assert folders
     for name in folders:
         assert f"licenses/native/{name}/" in page, name
+
+
+def _run_frozen_startup(code: str, **env) -> subprocess.CompletedProcess:
+    hook = PROJECT_ROOT / "installer" / "rth_no_ffmpeg.py"
+    script = (
+        "import builtins, runpy, sys\n"
+        "real = builtins.__import__\n"
+        "def guarded(name, g=None, l=None, fromlist=(), level=0):\n"
+        "    if level == 0 and name.split('.')[0] == 'av' and 'av' not in sys.modules:\n"
+        "        raise ModuleNotFoundError(\"No module named 'av'\")\n"
+        "    return real(name, g, l, fromlist, level)\n"
+        "builtins.__import__ = guarded\n"
+        f"runpy.run_path({str(hook)!r})\n" + code
+    )
+    return subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", script], cwd=PROJECT_ROOT, env={**os.environ, **env},
+        capture_output=True, encoding="utf-8", errors="replace", timeout=120,
+    )
+
+
+def test_packaged_app_transcribes_without_ffmpeg():
+    result = _run_frozen_startup(
+        "import io, faster_whisper\n"
+        "from faster_whisper.audio import decode_audio\n"
+        "try:\n"
+        "    decode_audio(io.BytesIO(b'not audio'))\n"
+        "except RuntimeError as exc:\n"
+        "    print('REFUSED', exc)\n"
+    )
+    assert result.returncode == 0, result.stderr
+    assert "REFUSED" in result.stdout and "WAV" in result.stdout
+
+
+def test_packaged_app_ignores_a_global_asio_switch():
+    """sounddevice would look for the ASIO library, which the package leaves out, and fail to start."""
+    result = _run_frozen_startup("import os; print('SD_ENABLE_ASIO' in os.environ)", SD_ENABLE_ASIO="1")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "False"
+
+
+def test_packager_refuses_ffmpeg_and_asio_files():
+    from scripts.package_windows_release import unwanted_native_files
+
+    names = ["FlowPilot/_internal/av.libs/libx264-165.dll", "FlowPilot/_internal/av/_core.pyd",
+             "FlowPilot/_internal/_sounddevice_data/portaudio-binaries/libportaudio64bit-asio.dll",
+             "FlowPilot/_internal/_sounddevice_data/portaudio-binaries/libportaudio64bit.dll",
+             "FlowPilot/_internal/avatar.png", "licenses/python/av-18.1.0/LICENSE.txt"]
+    assert unwanted_native_files(names) == names[:3]
 
 
 def test_toc_sources_reads_nested_pyinstaller_records():
@@ -532,6 +579,9 @@ if __name__ == "__main__":
     test_upgrade_removes_files_the_new_version_no_longer_ships()
     test_python_notice_manifest_matches_the_notice_files()
     test_bundled_native_libraries_are_documented_with_a_licence_text()
+    test_packaged_app_transcribes_without_ffmpeg()
+    test_packaged_app_ignores_a_global_asio_switch()
+    test_packager_refuses_ffmpeg_and_asio_files()
     test_toc_sources_reads_nested_pyinstaller_records()
     test_installer_help_exits_without_compiling()
     test_signing_preflight_reports_missing_tools_and_certificate()

@@ -135,13 +135,16 @@ a = Analysis(
     hiddenimports=hidden_imports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    runtime_hooks=['installer/rth_no_ffmpeg.py'],
     # These optional stacks are not imported by FlowPilot. Keeping them out of
     # the frozen app removes hundreds of MB pulled in by broad dependency hooks.
     excludes=[
         'tkinter', 'matplotlib', 'scipy', 'scipy.spatial.cKDTree',
         'pyarrow', 'pandas', 'boto3', 'botocore', 'lxml',
         'psycopg', 'psycopg2', 'sqlalchemy',
+        # PyAV brings FFmpeg with the GPL x264 and x265 encoders. The packaged app never decodes
+        # audio files with it; installer/rth_no_ffmpeg.py satisfies faster_whisper's import.
+        'av',
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
@@ -165,11 +168,18 @@ def _from_nvidia_wheels(entry):
     return 'nvidia' in parts and 'site-packages' in parts
 
 
+# PortAudio's ASIO builds contain Steinberg's SDK and are only loaded when SD_ENABLE_ASIO is set.
+def _is_asio(entry):
+    return Path(entry[0]).name.lower().endswith('-asio.dll')
+
+
 a.binaries = [entry for entry in a.binaries
               if Path(entry[0]).name.lower() not in unused_qt_files
+              and not _is_asio(entry)
               and not _from_nvidia_wheels(entry)]
 a.datas = [entry for entry in a.datas
-           if Path(entry[0]).name.lower() not in unused_qt_files]
+           if Path(entry[0]).name.lower() not in unused_qt_files
+           and not _is_asio(entry)]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
