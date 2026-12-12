@@ -21,13 +21,6 @@
     "sha256": "5361ac9dc58f2ef5fd2e9b09c68297c17f04950909bbc8023bdb82eacf22c2b0"
   },
   {
-    "package": "av",
-    "version": "18.1.0",
-    "license_expression": "BSD-3-Clause",
-    "notice_file": "licenses/python/av-18.1.0/LICENSE.txt",
-    "sha256": "f32ebcb6007dcc05eea369b3820e6391b0a7ef1ed763f30f1aca15dfdbacbe96"
-  },
-  {
     "package": "certifi",
     "version": "2026.10.23",
     "license_expression": "MPL-2.0",
