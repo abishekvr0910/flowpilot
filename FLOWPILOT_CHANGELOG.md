@@ -2,7 +2,7 @@
 
 This page distinguishes published releases from work on `master`. Check [GitHub Releases](https://github.com/abishekvr0910/flowpilot/releases) for downloadable artifacts and [GitHub Actions](https://github.com/abishekvr0910/flowpilot/actions/workflows/ci.yml) for current verification status.
 
-## Unreleased (after 3.2.4)
+## v3.2.5 — December 12, 2026
 
 - **Upgrades clean up after themselves:** the installer removes program files the new version no longer ships. Earlier upgrades left about 900 behind. Settings, history and downloaded models are in your user folder and are not touched.
 - **Smaller download without FFmpeg:** the app no longer carries FFmpeg, the GPL x264 and x265 video encoders or PortAudio's ASIO builds. It never used them for dictation. Running from source is unchanged.

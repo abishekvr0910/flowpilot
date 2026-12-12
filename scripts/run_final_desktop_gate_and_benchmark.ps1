@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    One-click interactive Windows desktop runner for FlowPilot v3.2.4:
+    One-click interactive Windows desktop runner for FlowPilot v3.2.5:
     1. Runs the full 79-suite --require-all interactive desktop release gate.
     2. Runs the live VB-Cable + isolated Notepad benchmark using the rebuilt
-       dist\FlowPilot\FlowPilot.exe (v3.2.4) pinned deterministically to CABLE Output,
+       dist\FlowPilot\FlowPilot.exe (v3.2.5) pinned deterministically to CABLE Output,
        paired against Wispr Flow (if running) or standalone.
 #>
 param(
@@ -28,7 +28,7 @@ if (-not (Test-Path $Py)) {
 }
 
 Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host "  FLOWPILOT v3.2.4 FINAL DESKTOP GATE & PAIRED BENCHMARK RUNNER" -ForegroundColor Cyan
+Write-Host "  FLOWPILOT v3.2.5 FINAL DESKTOP GATE & PAIRED BENCHMARK RUNNER" -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
 
 # 1. Verify we are on the unlocked interactive Default desktop
@@ -53,7 +53,7 @@ try {
     # 2. Stop any stale running FlowPilot.exe (e.g., older v3.1.1) so hotkeys and mutexes stay clean
     $stale = Get-Process -Name "FlowPilot" -ErrorAction SilentlyContinue
     if ($stale) {
-        Write-Host "Stopping existing FlowPilot process(es) so v3.2.4 tests/benchmarks run cleanly..." -ForegroundColor Yellow
+        Write-Host "Stopping existing FlowPilot process(es) so v3.2.5 tests/benchmarks run cleanly..." -ForegroundColor Yellow
         $stale | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 1
     }
@@ -75,13 +75,13 @@ try {
         Write-Host "`n[Phase A] PASSED: Full interactive gate green! Log saved to $GateLog" -ForegroundColor Green
     }
 
-    # 4. Phase B: Live VB-Cable + Notepad benchmark (FlowPilot v3.2.4 exe auto-pinned to CABLE Output)
+    # 4. Phase B: Live VB-Cable + Notepad benchmark (FlowPilot v3.2.5 exe auto-pinned to CABLE Output)
     if (-not $SkipBenchmark) {
         $wisprRunning = [bool](Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match "Wispr" })
         $useWispr = (-not $FlowPilotOnly) -and $wisprRunning
 
         if ($useWispr) {
-            Write-Host "`n[Phase B] Preparing paired FlowPilot v3.2.4 (exe) vs Wispr Flow benchmark ($Limit EN clips)..." -ForegroundColor Green
+            Write-Host "`n[Phase B] Preparing paired FlowPilot v3.2.5 (exe) vs Wispr Flow benchmark ($Limit EN clips)..." -ForegroundColor Green
             Write-Host "          IMPORTANT: Confirm Wispr Flow's microphone is set to 'CABLE Output (VB-Audio Virtual Cable)'" -ForegroundColor Yellow
             Write-Host "          (and mute your physical mic if needed so room speech cannot leak in)." -ForegroundColor Yellow
             Write-Host "          Starting in 5 seconds - keep hands off mouse/keyboard..." -ForegroundColor Yellow
@@ -96,11 +96,11 @@ try {
                 --languages en --limit $Limit --schedule abba --no-block-prompts --export-blind `
                 --pre-play-delay-ms 350 --post-play-delay-ms 350 --timeout-sec 15 --settle-ms 400 --inter-trial-gap-sec 2.0 `
                 --flowpilot-model $FlowPilotModel `
-                --note "flowpilot=v3.2.4 packaged exe model $FlowPilotModel en (pinned CABLE Output)" `
+                --note "flowpilot=v3.2.5 packaged exe model $FlowPilotModel en (pinned CABLE Output)" `
                 --note "wispr_flow=cloud connected en" `
                 --tag $Tag
         } else {
-            Write-Host "`n[Phase B] Running standalone FlowPilot v3.2.4 (exe) VB-Cable + Notepad benchmark ($Limit EN clips)..." -ForegroundColor Green
+            Write-Host "`n[Phase B] Running standalone FlowPilot v3.2.5 (exe) VB-Cable + Notepad benchmark ($Limit EN clips)..." -ForegroundColor Green
             if (-not $FlowPilotOnly) {
                 Write-Host "          (Wispr Flow process not detected; run with Wispr Flow open later and merge with --analyze.)" -ForegroundColor Yellow
             }
@@ -114,7 +114,7 @@ try {
                 --languages en --limit $Limit --schedule sequential --no-block-prompts `
                 --pre-play-delay-ms 350 --post-play-delay-ms 350 --timeout-sec 15 --settle-ms 400 --inter-trial-gap-sec 2.0 `
                 --flowpilot-model $FlowPilotModel `
-                --note "flowpilot=v3.2.4 packaged exe model $FlowPilotModel en (pinned CABLE Output)" `
+                --note "flowpilot=v3.2.5 packaged exe model $FlowPilotModel en (pinned CABLE Output)" `
                 --tag $fpTag
         }
         if ($LASTEXITCODE -ne 0) {

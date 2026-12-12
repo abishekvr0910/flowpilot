@@ -19,7 +19,7 @@ macOS is Apple's desktop operating system; it is separate from iOS/iPadOS.
 
 ## Current status
 
-The latest Windows download is [v3.2.4](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.4). The installer and ZIP are **unsigned**, so Windows may warn you before running them; compare the SHA-256 checksum on the release page first. See the [artifact manifest](docs/release/RELEASE_ARTIFACT_MANIFEST.md) for checksums.
+The latest Windows download is [v3.2.5](https://github.com/abishekvr0910/flowpilot/releases/tag/v3.2.5). The installer and ZIP are **unsigned**, so Windows may warn you before running them; compare the SHA-256 checksum on the release page first. See the [artifact manifest](docs/release/RELEASE_ARTIFACT_MANIFEST.md) for checksums.
 
 **Dictating in English?** Accept the `parakeet-en` model when setup offers it, or choose it later in Settings (a one-time 731 MB download). In tests on a laptop with an NVIDIA GPU it was faster and more accurate than the default Whisper base model. It is slower on Intel graphics and slowest on the processor alone; see the [measured times](docs/evaluation/OPEN_SOURCE_COMPARISON_2026-12-11.md).
 
