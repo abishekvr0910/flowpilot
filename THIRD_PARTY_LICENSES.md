@@ -6,10 +6,10 @@ The direct runtime dependencies are listed in [pyproject.toml](pyproject.toml) a
 
 ## Packaged Release Candidate Notice Files
 
-The `licenses/` directory contains copies of notices packaged with release candidates (including RC8). `licenses/python/MANIFEST.json` records the versions and SHA-256 hashes of notice files copied from the installed Python wheels used for that build. The release ZIP includes this directory at its root. Some native libraries carry further third-party notices inside `_internal/`, including ONNX Runtime and libsndfile; inspect those files in the extracted application too.
+The `licenses/` directory contains copies of the notices packaged with each release. `licenses/python/MANIFEST.json` records the versions and SHA-256 hashes of notice files copied from the Python wheels in the build; `scripts/collect_license_notices.py` writes it from PyInstaller's own record of what was bundled. `licenses/native/` holds the notices of native libraries (next two sections). The release ZIP includes this directory at its root. Some native libraries carry further third-party notices inside `_internal/`, including ONNX Runtime and libsndfile; inspect those files in the extracted application too.
 
 - Qt for Python 6.12.0 uses Qt's open source licensing. Copies of LGPLv3 and the GPLv3 terms incorporated by it are in `licenses/qt/`. The Qt libraries are separate DLLs in `_internal/PySide6/`. The unused GPL-only Qt Virtual Keyboard module and unused Qt PDF module are excluded from the packaged build. See [Qt's module license list](https://doc.qt.io/qt-6/licensing.html), [Qt's open source obligations](https://www.qt.io/development/download-open-source), and the [Qt 6.12 third-party code list](https://doc.qt.io/qt-6/licenses-used-in-qt.html) when checking the specific shipped modules and obtaining corresponding source.
-- The bundled CTranslate2 `base` and `small` models are the [Systran faster-whisper-base](https://huggingface.co/Systran/faster-whisper-base) and [faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small) conversions of OpenAI Whisper. Both model cards identify MIT licensing. The original Whisper license copy is in `licenses/models/`.
+- The bundled CTranslate2 `base` model and the optional `small` download are the [Systran faster-whisper-base](https://huggingface.co/Systran/faster-whisper-base) and [faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small) conversions of OpenAI Whisper. Both model cards identify MIT licensing. The original Whisper license copy is in `licenses/models/`.
 - Silero VAD's upstream MIT license copy is in `licenses/models/`. The ONNX runtime binaries have their own bundled notices under `_internal/onnxruntime/`.
 - AI4Bharat IndicConformer Tamil specialist ASR model (MIT License). Upstream model by AI4Bharat (IIT Madras). License copy is in `licenses/models/AI4Bharat-IndicConformer-LICENSE.txt`.
 - CTranslate2 and Hugging Face Tokenizers license copies are in `licenses/python/` because their installed wheels did not contain a separate license file in this build.
@@ -17,6 +17,52 @@ The `licenses/` directory contains copies of notices packaged with release candi
 - The optional Parakeet Unified EN 0.6B model is not in the installer; it is downloaded on request from [handy-computer/parakeet-unified-en-0.6b-gguf](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf), a GGUF conversion of [nvidia/parakeet-unified-en-0.6b](https://huggingface.co/nvidia/parakeet-unified-en-0.6b). Licensed by NVIDIA Corporation under the NVIDIA Open Model License; the agreement and the converter's NOTICE are in `licenses/models/NVIDIA-Parakeet-Unified-EN-LICENSE.txt` and `licenses/models/NVIDIA-Parakeet-Unified-EN-NOTICE.txt`.
 
 These files improve the notice set but do not constitute a legal opinion or proof that every nested native dependency has been reviewed. The published general release still requires the artifact-level review below.
+
+## Bundled files that are not open source
+
+These are unmodified upstream binaries that arrive inside Python packages. FlowPilot does not build them. Paths are relative to `_internal/`. Checked against the 3.2.4 bundle on 2026-12-12.
+
+| File | What it is | Terms |
+| --- | --- | --- |
+| `ctranslate2/cudnn64_9.dll` | NVIDIA cuDNN 9.10.2, for optional NVIDIA GPU use | NVIDIA SDK license agreement: `licenses/native/nvidia-cudnn-9.10.2/` |
+| `ctranslate2/ctranslate2.dll` | CTranslate2 is MIT, but this binary has Intel oneMKL compiled in | Intel Simplified Software License: `licenses/native/intel-onemkl/` |
+| `ctranslate2/libiomp5md.dll` | Intel OpenMP runtime | Intel End User License Agreement for Developer Tools: `licenses/native/intel-openmp/` |
+| `_sounddevice_data/portaudio-binaries/*-asio.dll` (3 files) | PortAudio (MIT) built with Steinberg's ASIO API. FlowPilot does not load these files. | ASIO is by Steinberg Media Technologies GmbH, under its own terms: [Steinberg developers](https://www.steinberg.net/developers/) |
+| `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140*.dll`, also in `PySide6/`, `shiboken6/` and `numpy.libs/` | Microsoft Visual C++ runtime | Microsoft Distributable Code; conditions in `licenses/native/python-3.11/` (`crtlicense.txt`) |
+| `ucrtbase.dll`, `api-ms-win-*.dll` | Microsoft Universal C Runtime | Microsoft Distributable Code, as above |
+
+The Intel texts come from the current Intel packages on PyPI, because the CTranslate2 package does not include them or name the version it was built with.
+
+## Bundled open-source native libraries
+
+| Library | Where | License | Text |
+| --- | --- | --- | --- |
+| FFmpeg 8.1.2 | `av.libs/` (from PyAV 18.1.0) | LGPL-3.0-or-later as built, see the note below | `licenses/native/ffmpeg-8.1.2/` |
+| x264 | `av.libs/` | **GPL-2.0-or-later** | `licenses/native/x264/` |
+| x265 4.2 | `av.libs/` | **GPL-2.0-or-later** | `licenses/native/x265-4.2/` |
+| LAME 3.100 | `av.libs/` | LGPL-2.0-or-later | `licenses/native/lame-3.100/` |
+| opencore-amr 0.1.6 | `av.libs/` | Apache-2.0 | `licenses/native/opencore-amr-0.1.6/` |
+| Opus 1.6.1 | `av.libs/` | BSD-3-Clause | `licenses/native/opus-1.6.1/` |
+| dav1d 1.5.3 | `av.libs/` | BSD-2-Clause | `licenses/native/dav1d-1.5.3/` |
+| SVT-AV1 4.1.0 | `av.libs/` | BSD-3-Clause-Clear, AOM patent license | `licenses/native/svt-av1-4.1.0/` |
+| libvpx 1.16.0 | `av.libs/` | BSD-3-Clause | `licenses/native/libvpx-1.16.0/` |
+| libwebp 1.6.0 | `av.libs/` | BSD-3-Clause | `licenses/native/libwebp-1.6.0/` |
+| Intel VPL 2.16.0 | `av.libs/` | MIT | `licenses/native/libvpl-2.16.0/` |
+| GNU libiconv | `av.libs/` | LGPL-2.1-or-later | `licenses/native/libiconv/` |
+| zlib | `av.libs/`, Python | Zlib | `licenses/native/zlib/` |
+| GCC runtime (libgcc, libstdc++) | `av.libs/` | GPL-3.0-or-later with the GCC Runtime Library Exception | `licenses/native/gcc-runtime/` |
+| winpthreads | `av.libs/` | MIT and BSD-3-Clause-Clear | `licenses/native/winpthreads/` |
+| oneDNN | inside `ctranslate2/ctranslate2.dll` | Apache-2.0 | `licenses/native/onednn/` |
+| Python 3.11 | `python3*.dll`, `*.pyd` | PSF-2.0 | `licenses/native/python-3.11/` |
+| OpenSSL 3.5 | `libcrypto-3-x64.dll`, `libssl-3-x64.dll` | Apache-2.0 | `licenses/native/openssl-3.5/` |
+| libffi | `libffi-8.dll` | MIT | `licenses/native/libffi/` |
+| SQLite | `sqlite3.dll` | Public domain | [sqlite.org/copyright](https://www.sqlite.org/copyright.html) |
+| Mesa llvmpipe | `PySide6/opengl32sw.dll` | MIT | `licenses/native/mesa/` |
+| PortAudio | `_sounddevice_data/` | MIT | `licenses/native/portaudio/` |
+| libsndfile | `_soundfile_data/` | LGPL-2.1-or-later | `_internal/_soundfile_data/COPYING` |
+| OpenBLAS and LAPACK | `numpy.libs/` | BSD-3-Clause | in NumPy's notice, `licenses/python/` |
+
+**FFmpeg, x264 and x265.** These arrive with PyAV, which `faster-whisper` imports; FlowPilot hands it decoded audio and does not use the video encoders. FFmpeg's own build script classes x264 and x265 as GPL. The PyAV project's build [moves them to its LGPLv3 list](https://github.com/PyAV-Org/pyav-ffmpeg/blob/cf545d993/patches/ffmpeg.patch), so this FFmpeg reports "LGPL version 3 or later". The x264 and x265 files themselves remain under the GPL. Source code: [FFmpeg 8.1.2](https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz), [x264](https://code.videolan.org/videolan/x264), [x265](https://bitbucket.org/multicoreware/x265_git), [build scripts and patches](https://github.com/PyAV-Org/pyav-ffmpeg/tree/cf545d993). The component versions are those listed by the build scripts at that commit, the last one for FFmpeg 8.1.2.
 
 ## Graphical & Companion Assets Attribution
 

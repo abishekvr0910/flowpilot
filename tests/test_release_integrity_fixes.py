@@ -1,5 +1,6 @@
 """Focused regressions for configuration, injection, formatting, and release gates."""
 
+import hashlib
 import json
 import io
 import os
@@ -20,6 +21,7 @@ from engine.text_injector import TextInjector
 from engine.writing_intelligence import WritingIntelligence
 from tests import run_all_tests
 from ui.notetaker_view import _parse_decision_lines
+from scripts.collect_license_notices import toc_sources
 from scripts.package_windows_release import REQUIRED_NOTICES, main as package_main, sign_executable
 
 
@@ -266,6 +268,50 @@ def test_installer_ships_third_party_notices():
     assert "recursesubdirs" in iss.split('Source: "..\\licenses\\*"', 1)[1].splitlines()[0]
 
 
+def _iss_section(name: str) -> list:
+    iss = (PROJECT_ROOT / "installer" / "flowpilot_setup.iss").read_text(encoding="utf-8")
+    body = iss.split(f"[{name}]\n", 1)
+    assert len(body) == 2, f"installer has no [{name}] section"
+    lines = body[1].split("\n[", 1)[0].splitlines()
+    return [line for line in lines if line.strip() and not line.startswith(";")]
+
+
+def test_upgrade_removes_files_the_new_version_no_longer_ships():
+    """An upgrade used to leave about 900 files of older versions in the program folder."""
+    assert _iss_section("InstallDelete") == [
+        'Type: filesandordirs; Name: "{app}\\_internal"',
+        'Type: filesandordirs; Name: "{app}\\licenses"',
+    ]
+    # Never the whole {app}: the user may have picked a folder that holds other files.
+    assert _iss_section("UninstallDelete") == ['Type: filesandordirs; Name: "{app}\\_internal"']
+
+
+def test_python_notice_manifest_matches_the_notice_files():
+    folder = PROJECT_ROOT / "licenses" / "python"
+    entries = json.loads((folder / "MANIFEST.json").read_text(encoding="utf-8"))
+    listed = {entry["notice_file"] for entry in entries}
+    on_disk = {p.relative_to(PROJECT_ROOT).as_posix() for p in folder.rglob("*") if p.is_file() and p.parent != folder}
+    assert listed == on_disk
+    for entry in entries:
+        assert hashlib.sha256((PROJECT_ROOT / entry["notice_file"]).read_bytes()).hexdigest() == entry["sha256"]
+
+
+def test_bundled_native_libraries_are_documented_with_a_licence_text():
+    page = (PROJECT_ROOT / "THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
+    for name in ("cudnn64_9.dll", "libiomp5md.dll", "oneMKL", "vcruntime140.dll", "ucrtbase.dll", "-asio.dll",
+                 "FFmpeg", "x264", "x265"):
+        assert name in page, name
+    folders = [p.name for p in (PROJECT_ROOT / "licenses" / "native").iterdir()]
+    assert folders
+    for name in folders:
+        assert f"licenses/native/{name}/" in page, name
+
+
+def test_toc_sources_reads_nested_pyinstaller_records():
+    toc = ("out.pyz", [("a.b", str(PROJECT_ROOT / "a.py"), "PYMODULE"), ("ns", None, "PYMODULE")], False)
+    assert list(toc_sources(toc)) == [(PROJECT_ROOT / "a.py").resolve()]
+
+
 def _stage_fake_installer_env(folder: Path, *, write_installer_ok: bool = True):
     """Build an isolated dist/bundle/iss tree so package_installer runs without touching repo dist/."""
     dist_dir = folder / "dist"
@@ -483,6 +529,10 @@ if __name__ == "__main__":
     test_packager_help_imports_cleanly()
     test_release_notices_exist_in_a_fresh_checkout()
     test_installer_ships_third_party_notices()
+    test_upgrade_removes_files_the_new_version_no_longer_ships()
+    test_python_notice_manifest_matches_the_notice_files()
+    test_bundled_native_libraries_are_documented_with_a_licence_text()
+    test_toc_sources_reads_nested_pyinstaller_records()
     test_installer_help_exits_without_compiling()
     test_signing_preflight_reports_missing_tools_and_certificate()
     print("[RESULT] Release integrity regression guards PASSED.")

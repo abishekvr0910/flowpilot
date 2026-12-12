@@ -62,6 +62,9 @@ jobs:
       - name: Offline self-test of the built application
         run: dist\FlowPilot\FlowPilot.exe --self-test
 
+      - name: Collect the licence notices of the bundled Python packages
+        run: python -X utf8 scripts/collect_license_notices.py
+
       - name: Install Inno Setup if the runner lacks it
         shell: pwsh
         run: |

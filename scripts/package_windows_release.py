@@ -23,6 +23,13 @@ REQUIRED_NOTICES = (
     "licenses/companions/SondeR-Cat-LICENSE.txt",
     "licenses/companions/SondeR-Cat-NOTICE.txt",
     "licenses/python/MANIFEST.json",
+    "licenses/native/ffmpeg-8.1.2/COPYING.LGPLv3",
+    "licenses/native/x264/COPYING",
+    "licenses/native/x265-4.2/COPYING",
+    "licenses/native/nvidia-cudnn-9.10.2/LICENSE.txt",
+    "licenses/native/intel-onemkl/LICENSE.txt",
+    "licenses/native/intel-openmp/LICENSE.txt",
+    "licenses/native/python-3.11/crtlicense.txt",
 )
 FORBIDDEN = ("wispr_renderer", "wispr_bridge", "flow.sqlite", "access_token", ".env", "private/")
 UNUSED_QT = ("qt6virtualkeyboard.dll", "qtvirtualkeyboardplugin.dll", "qt6pdf.dll", "qpdf.dll")

@@ -46,6 +46,17 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "runonstartup"; Description: "Start FlowPilot automatically when Windows starts"; GroupDescription: "Windows Startup Options:"
 
+; An upgrade copies files over the old version, so anything the new version no longer ships
+; would stay behind. Clear the folders that hold only program files first. Settings, history
+; and downloaded models live in %USERPROFILE%\.flowpilot and are not touched. Never clear
+; {app} itself: the user may have chosen a folder that holds other files.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\licenses"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "{#MyAppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Exclude scratch, local debug dumps, and logs from distribution

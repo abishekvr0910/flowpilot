@@ -142,7 +142,10 @@ To package FlowPilot into a standalone Windows distribution:
 # 1. Compile with PyInstaller
 python -m PyInstaller flowpilot.spec --noconfirm
 
-# 2. Package into release ZIP with SHA-256 manifest and optional Authenticode signing
+# 2. Copy the licence notices of the packages that were bundled into licenses/python/
+python -X utf8 scripts/collect_license_notices.py
+
+# 3. Package into release ZIP with SHA-256 manifest and optional Authenticode signing
 python scripts/package_windows_release.py --bundle dist/FlowPilot --archive dist/FlowPilot-v3.2.4-windows-x64.zip
 ```
 PyInstaller writes the bundle to `dist/FlowPilot/`, and the packaging script writes the ZIP named by `--archive`. Signing is optional: pass `--cert`, `--thumbprint` or `--subject` (or the `FLOWPILOT_SIGN_*` variables above). Run `python scripts/package_windows_release.py --help` for every option.
