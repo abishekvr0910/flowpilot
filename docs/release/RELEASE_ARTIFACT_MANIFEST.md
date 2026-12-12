@@ -18,7 +18,8 @@ The v3.2.5 and v3.2.4 records and the first v3.2.3 record below are published bu
 | Packaged EXE SHA-256 | `8A20DBE580152FC49C5EF60A3664D172050A7CE459830D5BB4E3FE89EA2F8029` |
 | Authenticode signing | `NotSigned` (`UNSIGNED_PILOT`). See [code signing](CODE_SIGNING.md). |
 | Observed verification | Frozen self-test passed. Interactive `--require-all` desktop gate with this build, second run: **`89 total, 89 passed, 0 skipped, 0 failed`** (`227.58s`). The first run, on a PC running at about half its usual speed (`519.16s`), had 2 failures: a status check in the recovery suite that came after the status had timed out, and a temporary script file in the Slice 1 suite that Windows would not reopen (cause not established). Each suite then passed 6 of 6 on its own. Two packaged `parakeet-en` dictations into Notepad were delivered word for word. Silent upgrade from 3.2.4: exit 0, 417 of 417 bundle files identical, none left over, no change in the user folder; the installed self-test passed. |
-| Not done for this build | The manual 7-app check (last done on the 3.2.3 build), a Wispr Flow head-to-head, code signing, a test of the uninstaller's cleanup. |
+| Manual 7-app check | Passed by hand (owner sign-off 2026-12-12, per-trial details not recorded, [ledger](../testing/SEVEN_APP_CHECK_v3.2.5.md)). |
+| Not done for this build | A Wispr Flow head-to-head, code signing, a test of the uninstaller's cleanup. |
 
 ## Published build record: v3.2.4, Windows x64 (2026-12-11, built at `cc72cc9`)
 

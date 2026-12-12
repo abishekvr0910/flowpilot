@@ -314,7 +314,7 @@ not part of this run.
 
 ## Next work, in order
 
-1. Repeat the manual 7-app check on the 3.2.5 build (last done on 3.2.3).
+1. Done 2026-12-12: the manual 7-app check on 3.2.5 passed (owner sign-off, [ledger](testing/SEVEN_APP_CHECK_v3.2.5.md)).
 2. Run a valid Wispr Flow head-to-head: Wispr's own microphone setting must be `CABLE Output`, confirmed in its config and by a 2-clip probe ([procedure](testing/WISPR_FLOW_HEAD_TO_HEAD.md)). Until then nothing can be said about FlowPilot against Wispr.
 3. Close the out-of-the-box gap with Handy: the bundled default (Whisper base) is less accurate and slower than Handy; `parakeet-en` matches it but is a separate 731 MB download.
 4. Expand consented speech evaluation across speakers, languages, spontaneous speech and noise. Report model, host, corpus, errors, fact preservation and correction time separately; take latency claims to 100+ paired trials.
