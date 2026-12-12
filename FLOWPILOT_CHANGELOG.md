@@ -2,6 +2,11 @@
 
 This page distinguishes published releases from work on `master`. Check [GitHub Releases](https://github.com/abishekvr0910/flowpilot/releases) for downloadable artifacts and [GitHub Actions](https://github.com/abishekvr0910/flowpilot/actions/workflows/ci.yml) for current verification status.
 
+## Unreleased (after 3.2.4)
+
+- **Upgrades clean up after themselves:** the installer removes program files the new version no longer ships. Earlier upgrades left about 900 behind. Settings, history and downloaded models are in your user folder and are not touched.
+- **Complete licence notices:** `THIRD_PARTY_LICENSES.md` now lists the bundled native libraries, including the few that are not open source, and the Python notices are collected from the packages that are really in the build (`scripts/collect_license_notices.py`).
+
 ## v3.2.4 — December 11, 2026
 
 - **Setup wizard:** the microphone test works with microphones that accept only 48 kHz, which includes many built-in laptop ones (it showed "Microphone Error" before). On a PC with a graphics chip it can use, the wizard offers the Parakeet English model; the download goes on after setup and FlowPilot switches to it when it is ready. Steps 4 and 5 show their text again, and the wizard matches the rest of the app.
