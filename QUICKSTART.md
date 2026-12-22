@@ -7,7 +7,15 @@ The [release page](https://github.com/abishekvr0910/flowpilot/releases) lists st
 ## Install a published build
 
 1. Download either the 1-Click Setup installer (`FlowPilot-Setup-v<version>.exe`) or the portable Windows ZIP from the repository's GitHub release page. Check its SHA-256 against the matching [artifact manifest](docs/release/RELEASE_ARTIFACT_MANIFEST.md).
-2. For the installer, run the downloaded versioned installer (installs cleanly to `{localappdata}\Programs\FlowPilot` without requesting admin elevation). For the portable ZIP, extract the **whole folder**, including supporting libraries, and inspect the executable's publisher signature using the [release guide](docs/release/flowpilot_build_and_release.md). If Windows blocks the build, verify its origin before proceeding.
+2. For the installer, run the downloaded versioned installer (installs cleanly to `{localappdata}\Programs\FlowPilot` without requesting admin elevation). For the portable ZIP, extract the **whole folder**, including supporting libraries, open PowerShell in the extraction directory, and inspect the executable's publisher signature before launching:
+
+   ```powershell
+   Get-AuthenticodeSignature -LiteralPath .\FlowPilot\FlowPilot.exe |
+       Select-Object Status, StatusMessage, SignerCertificate
+   Get-FileHash -Algorithm SHA256 -LiteralPath .\FlowPilot\FlowPilot.exe
+   ```
+
+   Compare the SHA-256 and expected signing status against the matching release notes and [artifact manifest](docs/release/RELEASE_ARTIFACT_MANIFEST.md) (for local source builds, see the [release guide](docs/release/flowpilot_build_and_release.md)). If Windows blocks the build, verify its origin before proceeding.
 3. Run `FlowPilot.exe` as a normal user. Use the tray icon to access settings and quit.
 4. Allow desktop microphone access in Windows Settings and select your intended recording device. Check that local model weights are available; current source will report a missing-model error rather than silently downloading them.
 
