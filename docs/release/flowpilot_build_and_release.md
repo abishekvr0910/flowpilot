@@ -33,11 +33,15 @@ The runner currently defines 78 suites (2026-11-23). Use `python -X utf8 tests/r
 
 ## Inspect the exact artifact
 
+For a **local PyInstaller build** (output under `dist\FlowPilot\`):
+
 ```powershell
 Get-AuthenticodeSignature -LiteralPath .\dist\FlowPilot\FlowPilot.exe |
     Select-Object Status, StatusMessage, SignerCertificate
 Get-FileHash -Algorithm SHA256 -LiteralPath .\dist\FlowPilot\FlowPilot.exe
 ```
+
+For an **extracted published portable ZIP**, run the same commands from the extraction directory against `.\FlowPilot\FlowPilot.exe` (the portable ZIP does not contain a `dist` directory).
 
 Inspect the complete `dist/FlowPilot/` directory, not just `FlowPilot.exe`: model assets, Qt plugins, native libraries, notices, startup, microphone access, focus behavior, single-instance lifecycle, and clean exit. Test on a clean Windows machine or disposable VM with the intended audio hardware.
 
